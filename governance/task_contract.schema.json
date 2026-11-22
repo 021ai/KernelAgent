@@ -1,0 +1,122 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "task_contract_v1",
+  "title": "KernelAgent Task Contract",
+  "description": "Explicit, serializable, versioned task contract artifact (module M1.1). Assembles operator signature + direction contract + case suite + platform-independent tolerance. Platform differences live only in the adaptation layer; this artifact is platform-free.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "problem",
+    "operator_signature",
+    "direction_contract",
+    "case_suite",
+    "tolerance",
+    "graph"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "task_contract_v1"
+    },
+    "problem": {
+      "type": "object",
+      "required": ["description", "contract_digest"],
+      "additionalProperties": false,
+      "properties": {
+        "description": {"type": "string"},
+        "contract_digest": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{24}$",
+          "description": "sha256(whitespace-normalized problem text)[:24] - prose fingerprint"
+        }
+      }
+    },
+    "operator_signature": {
+      "type": "object",
+      "required": ["semantic_type", "digest"],
+      "additionalProperties": true,
+      "properties": {
+        "semantic_type": {"type": "string"},
+        "dtypes": {"type": "array", "items": {"type": "string"}},
+        "shapes": {"type": "array"},
+        "tokens": {"type": "array", "items": {"type": "string"}},
+        "digest": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{24}$",
+          "description": "sha256(feature-set JSON)[:24] - feature fingerprint"
+        },
+        "components": {"type": "array", "items": {"type": "string"}},
+        "contract_digest": {"type": "string"},
+        "graph_version": {"type": "string"},
+        "graph_digest": {"type": "string"},
+        "graph_nodes": {"type": "array"},
+        "interface": {"type": "object"},
+        "graph_tensor_specs": {"type": "object"}
+      }
+    },
+    "direction_contract": {
+      "type": "object",
+      "required": ["resolved", "allowed"],
+      "additionalProperties": false,
+      "properties": {
+        "resolved": {
+          "type": ["string", "null"],
+          "enum": ["forward", "backward", "joint", null],
+          "description": "resolve_verify_direction output; null keeps legacy behavior"
+        },
+        "allowed": {
+          "type": "array",
+          "items": {"type": "string", "enum": ["forward", "backward", "joint"]},
+          "description": "VERIFY_DIRECTIONS"
+        }
+      }
+    },
+    "case_suite": {
+      "type": "object",
+      "required": ["cases", "suite_digest"],
+      "additionalProperties": false,
+      "properties": {
+        "cases": {
+          "type": "array",
+          "maxItems": 16,
+          "items": {"type": "object"}
+        },
+        "suite_digest": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{24}$",
+          "description": "sha256(case-suite JSON)[:24] - case fingerprint"
+        }
+      }
+    },
+    "tolerance": {
+      "type": "object",
+      "required": ["rtol", "atol", "tolerance_policy", "source"],
+      "additionalProperties": false,
+      "properties": {
+        "rtol": {"type": "number", "minimum": 0},
+        "atol": {"type": "number", "minimum": 0},
+        "tolerance_policy": {"type": "string"},
+        "source": {
+          "type": "string",
+          "enum": ["default", "env", "explicit"],
+          "description": "override chain provenance: explicit case > env var > GENERATED_TEST_* default"
+        }
+      }
+    },
+    "graph": {
+      "type": "object",
+      "required": ["graph_version", "graph_digest", "graph_nodes", "available"],
+      "additionalProperties": false,
+      "properties": {
+        "graph_version": {"type": "string"},
+        "graph_digest": {"type": "string"},
+        "graph_nodes": {"type": "array"},
+        "available": {
+          "type": "boolean",
+          "description": "false when graph tracing was skipped/failed; digests then degrade to prose+feature+case layers"
+        }
+      }
+    }
+  }
+}

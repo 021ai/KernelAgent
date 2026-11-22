@@ -39,6 +39,7 @@ from triton_kernel_agent.platform.interfaces import (
     RooflineAnalyzerBase,
     WorkerRunner,
 )
+from triton_kernel_agent.platform.mp_context import primitives_for
 
 
 # ---------------------------------------------------------------------------
@@ -228,6 +229,12 @@ class NvidiaWorkerRunner(WorkerRunner):
         self.gpu_locks: dict[int, Any] = (
             dict(gpu_locks) if gpu_locks else {0: benchmark_lock}
         )
+        # IPC primitives from the platform's mp context (M1.2).  Deriving
+        # from ``worker_kwargs["target_platform"]`` means the MUSA subclass
+        # (which injects target_platform="musa") automatically gets spawn —
+        # the reflexive fix for "inheritance brings the fork pit along".
+        _platform_name = (worker_kwargs or {}).get("target_platform", "cuda")
+        self._mp_primitives = primitives_for(_platform_name)
 
     def run_workers(
         self,
@@ -239,7 +246,7 @@ class NvidiaWorkerRunner(WorkerRunner):
         shared_history: list[dict],
         shared_reflexions: list[dict],
     ) -> list[dict[str, Any]]:
-        result_queue = mp.Queue()
+        result_queue = self._mp_primitives.Queue()
         workers = []
 
         for i, candidate in enumerate(candidates):
@@ -280,7 +287,9 @@ class NvidiaWorkerRunner(WorkerRunner):
                 gpu_id,
             )
 
-            p = mp.Process(target=_nvidia_worker_process, args=args)
+            p = self._mp_primitives.Process(
+                target=_nvidia_worker_process, args=args
+            )
             p.start()
             workers.append(p)
 

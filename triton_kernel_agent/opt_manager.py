@@ -44,6 +44,7 @@ from uuid import uuid4
 from pathlib import Path
 from typing import Any
 
+from triton_kernel_agent.platform.mp_context import primitives_for
 from triton_kernel_agent.opt_worker_component.searching.history.json_db import (
     JSONProgramDatabase,
 )
@@ -70,6 +71,7 @@ from triton_kernel_agent.experience import (
     collect_environment,
     format_experience_context,
 )
+from triton_kernel_agent.task_contract import attach_to_environment, build_task_contract
 
 
 def _validate_target_improvement_pct(value: float | None) -> float | None:
@@ -269,7 +271,14 @@ class OptimizationManager:
         # "collapsed" multi-GPU design: a single shared object per GPU
         # acts as both ``benchmark_lock`` and ``profiling_semaphore``.
         self.gpu_ids: list[int] = list(gpu_ids) if gpu_ids else _detect_gpus()
-        self.gpu_locks: dict[int, Any] = {g: mp.Lock() for g in self.gpu_ids}
+        # Locks must come from the platform's mp context (M1.2): cuda keeps
+        # the global default; musa/xpu use spawn so a forked worker never
+        # inherits a half-initialised accelerator context.
+        _platform_name = (worker_kwargs or {}).get("target_platform", "cuda")
+        self._mp_primitives = primitives_for(_platform_name)
+        self.gpu_locks: dict[int, Any] = {
+            g: self._mp_primitives.Lock() for g in self.gpu_ids
+        }
 
         # Manager-level GPU work (initial-kernel verify, PyTorch baselines,
         # baseline NCU cache) runs in this process — it pins to the first
@@ -504,6 +513,10 @@ class OptimizationManager:
         self._active_experience_direction = _experience_direction(
             problem_description
         )
+        # M1.1: retain the problem text for the contract attribution block
+        # attached to experience records (see _record_* methods).
+        self._active_problem_description = problem_description
+        self._active_reference_source = None
         self._active_experience_signature = build_operator_signature(
             problem_description,
         )
@@ -972,6 +985,12 @@ class OptimizationManager:
                     hardware=str(result.get("hardware") or ""),
                     environment={
                         **collect_environment(),
+                        # M1.1: contract attribution block (same as agent.py).
+                        **attach_to_environment(build_task_contract(
+                            getattr(self, "_active_problem_description", "") or "",
+                            getattr(self, "_active_reference_source", None),
+                            direction=self._active_experience_direction,
+                        )),
                         "model": result.get("openai_model", self.openai_model),
                         "gpu_architecture": result.get("architecture") or "",
                         "reference_source_kind": "optimization_problem_file",
@@ -1015,6 +1034,12 @@ class OptimizationManager:
                 ),
                 environment={
                     **collect_environment(), "model": self.openai_model,
+                    # M1.1: contract attribution block (same as agent.py).
+                    **attach_to_environment(build_task_contract(
+                        getattr(self, "_active_problem_description", "") or "",
+                        getattr(self, "_active_reference_source", None),
+                        direction=self._active_experience_direction,
+                    )),
                     "reference_source_kind": "optimization_problem_file",
                     "hardware_source": getattr(
                         self, "_active_experience_hardware_source", "unknown"

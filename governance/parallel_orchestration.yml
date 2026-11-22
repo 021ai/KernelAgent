@@ -1,0 +1,18 @@
+compose_subprocess_mode: sys_executable
+digest_registry_mode: atomic_dir
+dispatch_jobs: 2
+extraction_signature_version: shape_signature_v1
+fallback_policy:
+  max_retries: 1
+  on_worker_fail: isolated_retry
+  then: per_item_compose_degrade
+max_refinement_rounds: 10
+mp_method_by_platform:
+  cuda: default
+  musa: spawn
+  xpu: spawn
+num_kernel_seeds: 4
+repair_budget:
+  generation: max_refinement_rounds
+  optimization: per_opt_loop
+schema_version: orchestration_cfg_v1

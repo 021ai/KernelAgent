@@ -1094,6 +1094,12 @@ def kernel_function(*args, **kwargs):
                 signature = build_operator_signature(
                     experience_source, trace_graph=reference_source is not None,
                 )
+                # M1.1: attach the task-contract attribution block so every
+                # experience entry is attributable to a contract version.
+                from .task_contract import attach_to_environment, build_task_contract
+                task_contract = build_task_contract(
+                    problem_description, reference_source, direction=direction,
+                )
                 self.experience_store.add_online(
                     ExperienceRecord(
                         signature=signature,
@@ -1107,6 +1113,7 @@ def kernel_function(*args, **kwargs):
                         action="Generated a correctness-verified kernel",
                         environment={
                             **collect_environment(),
+                            **attach_to_environment(task_contract),
                             "model": self.model_name,
                             "execution_direction_source": direction_source,
                             "request_digest": hashlib.sha256(

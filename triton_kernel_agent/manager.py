@@ -24,6 +24,7 @@ from datetime import datetime
 import logging
 from contextlib import contextmanager
 from triton_kernel_agent.kernel_backend import KernelBundle
+from triton_kernel_agent.platform.mp_context import primitives_for
 
 
 class WorkerManager:
@@ -80,9 +81,13 @@ class WorkerManager:
         self.workers_dir = self.log_dir / "workers"
         self.workers_dir.mkdir(exist_ok=True, parents=True)
 
-        # Setup multiprocessing
-        self.success_event = mp.Event()  # Shared event to signal success
-        self.result_queue = mp.Queue()  # Queue for collecting results
+        # Setup multiprocessing.  IPC primitives must all come from the
+        # *same* context (M1.2): cuda keeps the global default (regression
+        # anchor); musa/xpu resolve to spawn so a forked subprocess never
+        # inherits a half-initialised accelerator context.
+        self._mp_primitives = primitives_for(self.target_platform)
+        self.success_event = self._mp_primitives.Event()  # Shared success signal
+        self.result_queue = self._mp_primitives.Queue()  # Collecting results
         self.workers: list[mp.Process] = []
 
         # Setup logger
@@ -178,7 +183,9 @@ class WorkerManager:
                     self.kernel_backend,
                 )
 
-                process = mp.Process(target=worker_process, args=args)
+                process = self._mp_primitives.Process(
+                    target=worker_process, args=args
+                )
                 process.start()
                 self.workers.append(process)
                 self.logger.info(f"Started worker {i}")

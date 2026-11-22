@@ -417,6 +417,16 @@ class MusaWorkerRunner(NvidiaWorkerRunner):
             "target_platform": "musa",
             "kernel_backend": "musa",
         }
+        # M1.2-F4: pin mp_method to spawn — a known-bad path (fork) must not
+        # be re-opened by an env-var downgrade.  ``primitives_for("musa")``
+        # already raises on KERNELAGENT_MP_METHOD=fork; asserting here makes
+        # the pin explicit at the runner boundary.
+        from triton_kernel_agent.platform.mp_context import primitives_for
+
+        primitives = primitives_for("musa")
+        assert primitives.method == "spawn", (
+            f"MUSA must use spawn mp context, got {primitives.method!r}"
+        )
         super().__init__(*args, worker_kwargs=worker_kwargs, **kwargs)
 
     def run_workers(self, *args: Any, **kwargs: Any) -> list[dict[str, Any]]:

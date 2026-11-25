@@ -235,7 +235,13 @@ class MusaBenchmarker(KernelBenchmarker):
     def _run_measurement(
         self, problem_file: Path, mode: str, kernel_file: Path | None = None
     ) -> dict[str, Any]:
-        failed = {"time_ms": float("inf"), "samples_ms": []}
+        def _fail(reason: str) -> dict[str, Any]:
+            # ``time_ms = inf`` keeps the optimizer contract ("worse than any
+            # candidate"), while ``error`` makes the failure observable: a
+            # caller that gates on measurement quality must not treat an inf
+            # timing as a successful measurement.
+            self.logger.error("MUSA benchmark failed: %s", reason)
+            return {"time_ms": float("inf"), "samples_ms": [], "error": reason}
         self.last_case_measurements = []
         artifacts = self.log_dir / "artifacts"
         artifacts.mkdir(parents=True, exist_ok=True)
@@ -268,17 +274,15 @@ class MusaBenchmarker(KernelBenchmarker):
                     timeout=600,
                 )
                 if build.returncode != 0:
-                    self.logger.error(
-                        "MUSA benchmark extension build failed: %s",
-                        (build.stderr or build.stdout)[-4000:],
+                    return _fail(
+                        "extension build failed: "
+                        + (build.stderr or build.stdout)[-2000:]
                     )
-                    return failed
             result = subprocess.run(
                 cmd, cwd=artifacts, capture_output=True, text=True, timeout=600
             )
         except Exception as exc:
-            self.logger.error("MUSA benchmark failed: %s", exc)
-            return failed
+            return _fail(f"benchmark subprocess error: {exc}")
         finally:
             try:
                 if not getattr(self, "_paired_lock_held", False):
@@ -286,8 +290,9 @@ class MusaBenchmarker(KernelBenchmarker):
             except Exception:
                 pass
         if result.returncode != 0:
-            self.logger.error("MUSA benchmark failed: %s", result.stderr[-2000:])
-            return failed
+            return _fail(
+                f"benchmark exited {result.returncode}: {result.stderr[-2000:]}"
+            )
         try:
             payload = json.loads(result.stdout.strip().splitlines()[-1])
             samples = [float(value) for value in payload["samples_ms"]]
@@ -307,8 +312,7 @@ class MusaBenchmarker(KernelBenchmarker):
             return {"time_ms": statistics.median(samples), "samples_ms": samples,
                     "case_measurements": rows, "aggregation": payload.get("aggregation", "single_case")}
         except (IndexError, KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
-            self.logger.error("Invalid MUSA benchmark output: %s", exc)
-            return failed
+            return _fail(f"invalid benchmark output: {exc}")
 
     def _run(
         self, problem_file: Path, mode: str, kernel_file: Path | None = None
@@ -383,8 +387,10 @@ class MusaBenchmarker(KernelBenchmarker):
             kernel_file = kernel_code
             required = ("kernel.py", "binding.cpp", "kernel.mu", "setup.py")
             if not all((kernel_file.parent / name).is_file() for name in required):
-                self.logger.error("MUSA benchmark requires a four-file bundle")
-                return {"time_ms": float("inf"), "speedup": 0.0, "ptx_hash": None}
+                return {
+                    "time_ms": float("inf"), "speedup": 0.0, "ptx_hash": None,
+                    "error": "MUSA benchmark requires a four-file bundle",
+                }
             measurement = self._run_measurement(problem_file, "kernel", kernel_file)
             return {**measurement, "speedup": 1.0, "ptx_hash": None}
 

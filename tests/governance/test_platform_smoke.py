@@ -193,6 +193,25 @@ class TestMusaLaneStubbed:
         assert report.benchmark_status == BENCHMARK_UNAVAILABLE
         assert report.passed is True
 
+    def test_benchmark_inf_timings_fail_the_lane(self, tmp_path):
+        """E-008: a silent inf timing must not be reported as benchmark ok."""
+
+        class _InfBenchmarker:
+            def benchmark_pair(self, parent, candidate, problem_file):
+                return ({"time_ms": float("inf")}, {"time_ms": float("inf")})
+
+        problem = _write_problem(tmp_path / "problems", "musa")
+        report = run_smoke_suite(
+            "musa", tmp_path / "out", smoke_problem=problem,
+            generator=_stub_generator(),
+            benchmarker_factory=lambda: _InfBenchmarker(),
+        )
+        assert report.benchmark_status == BENCHMARK_FAIL
+        assert report.passed is False
+        text = (tmp_path / "out" / "smoke_report.json").read_text(encoding="utf-8")
+        assert "Infinity" not in text
+        assert json.loads(text)["benchmark_timings"]["candidate_time_ms"] is None
+
     def test_missing_problem_file_reports_error(self, tmp_path):
         report = run_smoke_suite(
             "musa",

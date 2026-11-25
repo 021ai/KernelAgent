@@ -1,5 +1,6 @@
 import logging
 import json
+import subprocess
 import sys
 from types import ModuleType, SimpleNamespace
 
@@ -134,6 +135,31 @@ def test_musa_benchmarker_supports_manager_and_worker_contracts(tmp_path, monkey
     )
     assert benchmarker.benchmark_kernel(bundle, problem) == 0.25
     assert benchmarker.benchmark_pytorch(problem) == {"time_ms": 0.25}
+
+
+def test_musa_benchmark_failure_carries_error(tmp_path, monkeypatch):
+    """E-008: failed measurement must expose a reason, not just inf."""
+
+    class Lock:
+        def acquire(self):
+            return True
+
+        def release(self):
+            return None
+
+    benchmarker = MusaBenchmarker(tmp_path, logging.getLogger(__name__), Lock())
+    problem = tmp_path / "problem.py"
+    problem.write_text("pass\n")
+    for name in ("kernel.py", "binding.cpp", "kernel.mu", "setup.py"):
+        (tmp_path / name).write_text("# test\n")
+
+    def boom(*args, **kwargs):
+        raise subprocess.TimeoutExpired(cmd="bench", timeout=600)
+
+    monkeypatch.setattr(subprocess, "run", boom)
+    result = benchmarker.benchmark_kernel(tmp_path / "kernel.py", problem)
+    assert result["time_ms"] == float("inf")
+    assert "error" in result and result["error"]
 
 
 @pytest.mark.parametrize('direction', ['forward', 'backward'])

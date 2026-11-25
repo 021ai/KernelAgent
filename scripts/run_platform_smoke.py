@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import time
 import traceback
@@ -50,6 +51,20 @@ BENCHMARK_SKIPPED = "skipped_benchmark"
 BENCHMARK_OK = "ok"
 BENCHMARK_FAIL = "fail"
 BENCHMARK_UNAVAILABLE = "unavailable"
+
+
+def _finite_or_none(value: Any) -> float | None:
+    """Normalize timings for JSON: non-finite numbers become ``None``.
+
+    ``float('inf')`` is not valid JSON and, more importantly, an infinite
+    timing means the measurement failed rather than that the kernel is
+    slow (E-008).
+    """
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if math.isfinite(number) else None
 
 
 class Generator(Protocol):
@@ -115,7 +130,9 @@ def _default_generator(platform: str) -> Generator:
     return generate
 
 
-def _default_benchmarker_factory(platform: str) -> Callable[[], Any] | None:
+def _default_benchmarker_factory(
+    platform: str, log_dir: Path | None = None
+) -> Callable[[], Any] | None:
     """Resolve the platform benchmarker from the component registry.
 
     Returns ``None`` when the platform stack is not registered (xpu
@@ -134,7 +151,7 @@ def _default_benchmarker_factory(platform: str) -> Callable[[], Any] | None:
         return registry.create(
             "benchmarker",
             platform,
-            log_dir=DEFAULT_OUT_DIR / platform,
+            log_dir=log_dir or DEFAULT_OUT_DIR / platform,
             logger=logging.getLogger(f"smoke.{platform}"),
             benchmark_lock=__import__("multiprocessing").Lock(),
         )
@@ -188,23 +205,32 @@ def run_smoke_suite(
             factory = (
                 benchmarker_factory
                 if benchmarker_factory is not None
-                else _default_benchmarker_factory(platform)
+                else _default_benchmarker_factory(platform, log_dir)
             )
             if factory is None:
                 # R2 预案: unregistered stack degrades, never FAILs the lane.
                 report.benchmark_status = BENCHMARK_SKIPPED
             else:
                 benchmarker = factory()
-                timings = benchmarker.benchmark_pair(
+                before, after = benchmarker.benchmark_pair(
                     result["kernel_code"], result["kernel_code"], problem_path
                 )
-                before, after = timings
-                report.benchmark_status = BENCHMARK_OK
                 report.benchmark_timings = {
-                    "parent_time_ms": before.get("time_ms"),
-                    "candidate_time_ms": after.get("time_ms"),
+                    "parent_time_ms": _finite_or_none(before.get("time_ms")),
+                    "candidate_time_ms": _finite_or_none(after.get("time_ms")),
                     "hardware": after.get("hardware", ""),
                 }
+                reason = after.get("error") or before.get("error")
+                if reason or report.benchmark_timings["candidate_time_ms"] is None:
+                    # A measurement that produced no finite timing is a lane
+                    # failure, not a "slow kernel" result.
+                    report.benchmark_status = BENCHMARK_FAIL
+                    report.error = (
+                        "benchmark produced no usable timing: "
+                        f"{reason or 'non-finite time_ms'}"
+                    )
+                else:
+                    report.benchmark_status = BENCHMARK_OK
     except Exception as exc:  # noqa: BLE001 - smoke must report, not crash
         report.error = f"{type(exc).__name__}: {exc}"
         # ``smoke_report.json`` only keeps the one-line message; dump the full

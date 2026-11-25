@@ -28,7 +28,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import time
+import traceback
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Protocol
@@ -96,9 +98,14 @@ def _default_generator(platform: str) -> Generator:
         from triton_kernel_agent import TritonKernelAgent  # noqa: PLC0415
 
         kernel_backend = "musa" if platform == "musa" else "triton"
+        # Real-machine test execution (import torch_musa + extension load +
+        # kernel run) easily exceeds the 30s library default on MUSA, so the
+        # smoke lane exposes the timeout as an env knob (default 300s).
+        test_timeout_s = int(os.getenv("KERNELAGENT_TEST_TIMEOUT", "300"))
         agent = TritonKernelAgent(
             target_platform=get_platform(platform),
             kernel_backend=kernel_backend,
+            test_timeout_s=test_timeout_s,
         )
         try:
             return agent.generate_kernel(problem_description)
@@ -200,6 +207,9 @@ def run_smoke_suite(
                 }
     except Exception as exc:  # noqa: BLE001 - smoke must report, not crash
         report.error = f"{type(exc).__name__}: {exc}"
+        # ``smoke_report.json`` only keeps the one-line message; dump the full
+        # traceback so the run log identifies the exact frame that failed.
+        traceback.print_exc()
         if not report.generation_ok:
             report.benchmark_status = BENCHMARK_UNAVAILABLE
         else:

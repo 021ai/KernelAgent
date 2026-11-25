@@ -322,9 +322,23 @@ class MusaBenchmarker(KernelBenchmarker):
             if isinstance(source, Path):
                 paths.append(source)
                 continue
-            bundle = source if isinstance(source, KernelBundle) else extract_kernel_bundle(source)
+            # The MUSA backend hands back a four-file mapping
+            # ({"kernel.py": ..., "binding.cpp": ..., ...}) rather than a
+            # rendered fence block. Passing that mapping to
+            # ``extract_kernel_bundle`` makes it run a regex over a dict and
+            # raise ``TypeError: expected string or bytes-like object``, so
+            # the type dispatch has to cover mappings explicitly.
+            if isinstance(source, KernelBundle):
+                bundle = source
+            elif isinstance(source, dict):
+                bundle = KernelBundle(source)
+            else:
+                bundle = extract_kernel_bundle(source)
             if bundle is None:
-                raise ValueError("paired MUSA benchmark requires complete native bundles")
+                raise ValueError(
+                    "paired MUSA benchmark requires complete native bundles "
+                    f"({role} received {type(source).__name__})"
+                )
             directory = self.log_dir / "paired_artifacts" / role
             directory.mkdir(parents=True, exist_ok=True)
             for name, content in bundle.files.items():

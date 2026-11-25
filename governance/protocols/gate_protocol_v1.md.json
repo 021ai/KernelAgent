@@ -1,0 +1,70 @@
+{
+  "direction": {
+    "env_name": "KERNELAGENT_VERIFY_DIRECTION",
+    "forward_only_backward_attrs": [
+      "backward"
+    ],
+    "verify_directions": [
+      "forward",
+      "backward",
+      "joint"
+    ]
+  },
+  "known_limits": {
+    "statement": "Bounded static checks for a correctness test, never a correctness proof. The static guards are heuristics that intercept explicit cheating shapes; they are not a formal safety proof."
+  },
+  "no_fallback": {
+    "guards": [
+      "validate_kernel_globals",
+      "validate_test_layout",
+      "validate_test_autograd",
+      "validate_test_kernel_call_binding",
+      "validate_forward_only_test"
+    ],
+    "protected_namespaces": [
+      "torch",
+      "torch_musa",
+      "builtins",
+      "__builtins__",
+      "sys"
+    ]
+  },
+  "noise": {
+    "ab_ba_alternation": true,
+    "blocks": 5,
+    "mad_envelope": true,
+    "min_gain_ms": 0.0001,
+    "min_gain_pct": 2.0,
+    "min_winning_blocks": 4,
+    "rule": "interleaved_mad_v1",
+    "windows": 3
+  },
+  "sandbox": {
+    "bounded_scan_bytes": 524288,
+    "candidate_main_avoids_stdlib": true,
+    "deny_network": true,
+    "env_allowlist": true,
+    "fresh_attempt_dir": true,
+    "isolated_mode_dash_I": true,
+    "reject_symlink": true,
+    "timeout_kill": true
+  },
+  "schema_version": "gate_protocol_v1",
+  "sentinel": {
+    "pass_regex": "\\bPASS\\b",
+    "rc0_without_sentinel_fails": true,
+    "sentinel": "ALL_TESTS_PASSED",
+    "validator_kinds": [
+      "run_tests",
+      "sentinel",
+      "unknown"
+    ]
+  },
+  "tolerance": {
+    "atol_env": "KERNELAGENT_VERIFY_ATOL",
+    "default_atol": 0.001,
+    "default_rtol": 0.001,
+    "policy_env": "KERNELAGENT_VERIFY_TOLERANCE_POLICY",
+    "rtol_env": "KERNELAGENT_VERIFY_RTOL"
+  }
+}

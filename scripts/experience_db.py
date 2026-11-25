@@ -55,6 +55,15 @@ def main(argv: list[str] | None = None) -> int:
     retrievals.add_argument("--session-id", default="")
     retrievals.add_argument("--limit", type=int, default=20)
     commands.add_parser("stats", help="Count workloads, runs, attempts, cases, lessons, retrievals")
+    productivity = commands.add_parser(
+        "productivity", help="M1.5 productivity statistics over the ledger"
+    )
+    productivity.add_argument("--since", default="",
+                              help="Only count runs created at or after this ISO time")
+    productivity.add_argument("--platform", default="",
+                              help="Restrict to one platform bucket")
+    productivity.add_argument("--render", type=Path, default=None,
+                              help="Also render a Markdown report to this path")
     commands.add_parser("merge-proposals", help="Suggest compatible claim duplicates; never auto-merge")
     merge = commands.add_parser("merge-claims", help="Explicitly approve a reversible claim alias")
     merge.add_argument("source_id"); merge.add_argument("target_id")
@@ -82,6 +91,14 @@ def main(argv: list[str] | None = None) -> int:
             if not isinstance(bundle, dict):
                 raise ValueError("input must be a JSON object")
             output = {"run_id": record_bundle(connection, bundle)}
+        elif args.command == "productivity":
+            from scripts.productivity import cmd_productivity, render_productivity_md
+            report = cmd_productivity(
+                connection, since=args.since, platform=args.platform,
+            )
+            if args.render is not None:
+                render_productivity_md(report, args.render)
+            output = report.to_dict()
         elif args.command == "show":
             output = run_report(connection, args.run_id)
             if output is None:

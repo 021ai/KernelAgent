@@ -87,7 +87,7 @@ def _manager():
 
 def _agent(tmp_path):
     (tmp_path / "logs").mkdir(exist_ok=True)
-    agent = TritonKernelAgent.__new__(ZJlabAgent)
+    agent = TritonKernelAgent.__new__(TritonKernelAgent)
     agent.provider = Mock()
     agent.model_name = "MusaCoder-27B"
     agent.high_reasoning_effort = False

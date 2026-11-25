@@ -61,7 +61,7 @@ TAIL = (
 
 def _agent(tmp_path, model="MusaCoder-27B"):
     (tmp_path / "work").mkdir(exist_ok=True)
-    agent = TritonKernelAgent.__new__(ZJlabAgent)
+    agent = TritonKernelAgent.__new__(TritonKernelAgent)
     agent.provider = Mock()
     agent.provider.supports_multiple_completions.return_value = False
     agent.model_name = model

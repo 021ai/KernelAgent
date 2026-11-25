@@ -109,7 +109,7 @@ def test_factory_input_transfers_require_shared_layout_mover(transfer):
 
 
 def test_layout_error_repairs_test_before_kernel_generation():
-    agent = TritonKernelAgent.__new__(ZJlabAgent)
+    agent = TritonKernelAgent.__new__(TritonKernelAgent)
     agent.provider = object()
     agent.model_name = 'test-model'
     agent._platform_config = get_platform('musa')
@@ -220,7 +220,7 @@ def g():
 
 
 def test_invalid_test_repairs_before_kernel_generation():
-    agent = TritonKernelAgent.__new__(ZJlabAgent)
+    agent = TritonKernelAgent.__new__(TritonKernelAgent)
     agent.provider = object()
     agent.model_name = "test-model"
     agent.prompt_manager = Mock()
@@ -234,7 +234,7 @@ def test_invalid_test_repairs_before_kernel_generation():
 
 
 def test_invalid_test_repair_is_bounded():
-    agent = TritonKernelAgent.__new__(ZJlabAgent)
+    agent = TritonKernelAgent.__new__(TritonKernelAgent)
     agent.provider = object()
     agent.model_name = "test-model"
     agent.prompt_manager = Mock()
@@ -248,7 +248,7 @@ def test_invalid_test_repair_is_bounded():
 
 
 def test_missing_provider_never_falls_back_to_mock_correctness_test():
-    agent = TritonKernelAgent.__new__(ZJlabAgent)
+    agent = TritonKernelAgent.__new__(TritonKernelAgent)
     agent.provider = None
     with pytest.raises(RuntimeError, match='mock fallback disabled'):
         agent._generate_test('formula')

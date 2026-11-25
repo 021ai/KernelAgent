@@ -3,7 +3,7 @@ from unittest.mock import Mock
 import pytest
 
 from triton_kernel_agent.agent import (
-    ZJlabAgent,
+    TritonKernelAgent,
     validate_generated_test_input_contract,
 )
 from triton_kernel_agent.musa_knowledge import MUSAKnowledgePack
@@ -100,7 +100,7 @@ def test_generate_test_retries_once_after_input_contract_violation():
         _RMSNORM_PROBLEM + "\ninputs = get_inputs()\ninit_inputs = get_init_inputs()\n"
     )
     responses = iter([invalid, valid])
-    agent = TritonKernelAgent.__new__(ZJlabAgent)
+    agent = TritonKernelAgent.__new__(TritonKernelAgent)
     agent.provider = object()
     agent.model_name = "test-model"
     agent.prompt_manager = Mock()

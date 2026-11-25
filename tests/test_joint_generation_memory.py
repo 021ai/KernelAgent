@@ -97,7 +97,7 @@ def test_reworded_joint_generation_retrieves_only_complete_joint_seed(memory, mo
 
 def test_agent_prompt_and_child_completion_audit(memory):
     store,records=memory
-    agent=TritonKernelAgent.__new__(ZJlabAgent)
+    agent=TritonKernelAgent.__new__(TritonKernelAgent)
     agent.num_workers=1;agent.provider=Mock();agent.provider.supports_multiple_completions.return_value=False
     agent.logger=Mock();agent.model_name='fixture';agent.no_cusolver=False
     agent._platform_config=SimpleNamespace(name='musa');agent._kernel_backend=SimpleNamespace(name='musa')

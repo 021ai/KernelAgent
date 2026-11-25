@@ -222,7 +222,7 @@ def summarize_one(path: str) -> str:
 
 def main() -> None:
     p = argparse.ArgumentParser(
-        description="Summarize KernelAgent-Oink benchmark JSONs into Markdown tables."
+        description="Summarize ZJlabAgent-Oink benchmark JSONs into Markdown tables."
     )
     p.add_argument(
         "--in-dir",
@@ -251,7 +251,7 @@ def main() -> None:
         raise SystemExit(f"No .json files found under: {in_dir}")
 
     out_parts: List[str] = []
-    out_parts.append("# KernelAgent-Oink SM10x Benchmark Summary")
+    out_parts.append("# ZJlabAgent-Oink SM10x Benchmark Summary")
     out_parts.append("")
     out_parts.append(f"Input directory: `{in_dir}`")
     out_parts.append("")

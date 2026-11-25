@@ -14,7 +14,7 @@
 # limitations under the License.
 """
 Auto-routing agent that decides whether to:
-  - Solve a KernelBench-style problem directly with KernelAgent
+  - Solve a KernelBench-style problem directly with ZJlabAgent
   - Or run the full Fuser pipeline (extract → dispatch → compose)
 
 Decision is based on a lightweight static analysis of the problem file:
@@ -29,7 +29,7 @@ Routing policy (conservative):
       * conv_transpose2d present
       * group_norm used together with conv/conv_transpose or long chains (>=4 steps)
       * explicit control flow in forward
-  - Otherwise route to KernelAgent directly
+  - Otherwise route to ZJlabAgent directly
 
 If the chosen path fails, the agent can optionally fall back to the other path.
 
@@ -179,7 +179,7 @@ class Complexity:
                 and not self.has_conv_transpose
                 and self.chain_len_estimate <= 3
             ):
-                # Favor KernelAgent which has fused attention examples
+                # Favor ZJlabAgent which has fused attention examples
                 return False
             return True
         if self.has_conv_transpose:
@@ -192,7 +192,7 @@ class Complexity:
         # Long op chains are usually better via subgraphs
         if self.chain_len_estimate >= 4:
             return True
-        # Otherwise, favor KernelAgent fast path
+        # Otherwise, favor ZJlabAgent fast path
         return False
 
 
@@ -407,7 +407,7 @@ class AutoKernelRouter:
             test_timeout_s=self.run_timeout_s,
         )
         try:
-            # Ensure exceptions in KernelAgent do not abort routing; return a structured failure
+            # Ensure exceptions in ZJlabAgent do not abort routing; return a structured failure
             try:
                 res = agent.generate_kernel(
                     problem_description=problem_code, test_code=test_code
@@ -453,7 +453,7 @@ class AutoKernelRouter:
         Important: downstream helpers (extract/compose) may raise SystemExit on
         parse or provider errors. We must catch BaseException here so the
         autorouter can still emit a final JSON summary and optionally fall back
-        to the KernelAgent path.
+        to the ZJlabAgent path.
         """
         try:
             res = run_pipeline(
@@ -560,7 +560,7 @@ class AutoKernelRouter:
 
         # Apply optional dynamic config from router (skip if ignore requested)
         if isinstance(route_cfg, dict) and not self.ignore_router_config:
-            # KernelAgent tuning
+            # ZJlabAgent tuning
             self.ka_max_rounds = int(route_cfg.get("ka_max_rounds", self.ka_max_rounds))
             self.ka_num_workers = int(
                 route_cfg.get("ka_num_workers", self.ka_num_workers)
@@ -656,7 +656,7 @@ class AutoKernelRouter:
             "Guidance:\n"
             "- Use 'kernelagent' for simple/linear op chains (pointwise, pooling, small convs), no attention/conv_transpose, no complex normalization chains, no control flow.\n"
             "- Use 'fuser' when complex patterns exist: conv_transpose2d, group_norm with conv/pool chains, explicit control flow, long chains (>=4), or multi-branch/residual merges.\n"
-            "- Attention note: A standard scaled-dot-product attention block (Q,K,V + softmax + matmul) can be implemented as a single fused kernel using KernelAgent templates; prefer 'kernelagent' for such self-contained attention. If attention is embedded in a larger pipeline (QKV projections + residual + norms or cross-attention), prefer 'fuser'.\n"
+            "- Attention note: A standard scaled-dot-product attention block (Q,K,V + softmax + matmul) can be implemented as a single fused kernel using ZJlabAgent templates; prefer 'kernelagent' for such self-contained attention. If attention is embedded in a larger pipeline (QKV projections + residual + norms or cross-attention), prefer 'fuser'.\n"
             "- Use 'kernel_then_fuser' if it's likely trivial but uncertainty exists (balance time by trying KA first, then fall back).\n"
             "- Use 'fuser_then_kernel' if it's likely complex but some chance KA suffices (try fuser first).\n"
             "- Consider architectural cues: ResNet blocks (conv/bn/relu), UNet/decoder (conv_transpose2d), Transformers (QKV, softmax, matmul/einsum), MLPs, depthwise-separable convs, GroupNorm+activation chains, 1D/3D convs, RNN/LSTM ops.\n"
@@ -733,7 +733,7 @@ class AutoKernelRouter:
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(
-        description="Auto-router for KernelBench problems (KernelAgent vs Fuser)"
+        description="Auto-router for KernelBench problems (ZJlabAgent vs Fuser)"
     )
     p.add_argument("--problem", required=True, help="Absolute path to the problem file")
     p.add_argument(
@@ -749,7 +749,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument(
         "--ka-model",
         default=None,
-        help="Model for KernelAgent (optional; uses env default if omitted)",
+        help="Model for ZJlabAgent (optional; uses env default if omitted)",
     )
     p.add_argument("--ka-workers", type=int, default=4)
     p.add_argument("--ka-rounds", type=int, default=10)

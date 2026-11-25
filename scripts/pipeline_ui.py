@@ -212,7 +212,7 @@ def run_pipeline_ui(
         else:
             problem_file = Path(problem_path)
 
-        # If auto-router enabled, let the router decide between KernelAgent and Fuser pipeline
+        # If auto-router enabled, let the router decide between ZJlabAgent and Fuser pipeline
         if auto_route:
             router = AutoKernelRouter(
                 ka_model=None,  # use env default unless a KA-specific UI control is added
@@ -241,9 +241,9 @@ def run_pipeline_ui(
             # Build artifacts from router result
             if rr.route == "kernelagent":
                 status = (
-                    "✅ **Success (KernelAgent route)**"
+                    "✅ **Success (ZJlabAgent route)**"
                     if rr.success
-                    else "❌ **KernelAgent route failed**"
+                    else "❌ **ZJlabAgent route failed**"
                 ) + f" — elapsed {elapsed:.2f}s"
                 details_lines = [
                     "## Router Result",
@@ -263,7 +263,7 @@ def run_pipeline_ui(
                     if rr.kernel_code is not None
                     else ""
                 )
-                run_info_md = "## 📁 Run Information\n- Route: KernelAgent"
+                run_info_md = "## 📁 Run Information\n- Route: ZJlabAgent"
                 return PipelineArtifacts(
                     status_md=status,
                     details_md=details_md,
@@ -507,9 +507,9 @@ def build_interface() -> gr.Blocks:
     default_problem = ui.problem_choices[0][0] if ui.problem_choices else ""
     default_problem_path = ui.problem_choices[0][1] if ui.problem_choices else ""
 
-    with gr.Blocks(title="KernelAgent — Pipeline UI", theme=gr.themes.Soft()) as app:
+    with gr.Blocks(title="ZJlabAgent — Pipeline UI", theme=gr.themes.Soft()) as app:
         gr.Markdown("""
-# KernelAgent — End-to-End Pipeline
+# ZJlabAgent — End-to-End Pipeline
 
 Run the extract → dispatch → compose pipeline on KernelBench problems and download composed artifacts.
 """)
@@ -587,7 +587,7 @@ Run the extract → dispatch → compose pipeline on KernelBench problems and do
                 # Auto-router controls
                 with gr.Row():
                     auto_route_cb = gr.Checkbox(
-                        label="🔀 Auto-route (KernelAgent vs Fuser)", value=True
+                        label="🔀 Auto-route (ZJlabAgent vs Fuser)", value=True
                     )
                     router_model_in = gr.Dropdown(
                         choices=registry_models,

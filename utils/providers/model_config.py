@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Model configuration dataclass for KernelAgent."""
+"""Model configuration dataclass for ZJlabAgent."""
 
 from dataclasses import dataclass
 from typing import Type

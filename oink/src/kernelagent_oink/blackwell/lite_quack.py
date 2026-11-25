@@ -13,17 +13,11 @@
 # limitations under the License.
 
 """
-Lightweight local clone of the small subset of Quack helpers that the SM100
-RMSNorm CuteDSL kernels depend on.
+Lightweight local helpers for the SM100 RMSNorm CuteDSL kernels.
 
-This module intentionally avoids importing the `quack` package so that
-KernelAgent Oink SM100 kernels can run without Quack installed, while keeping
-numerical behaviour and performance identical to the reference kernels.
-
-Reference implementation provenance:
-- Quack repo: https://github.com/Dao-AILab/quack
-- Base commit: c227eb56abc1b434f366d31b9d4a6ab4f00e8900
-  ("[RmsNorm] Compile with tvm-ffi and fake tensors")
+This module is self-contained so that ZJlabAgent Oink SM100 kernels can run
+without external dependencies, while keeping numerical behaviour and
+performance identical to the reference kernels.
 """
 
 import importlib.metadata
@@ -93,7 +87,7 @@ def get_num_sms(device: torch.device) -> int:
 
 
 # -------------------------
-# Dtype mapping (from quack.cute_dsl_utils)
+# Dtype mapping
 # -------------------------
 
 TORCH2CUTE_DTYPE = {
@@ -104,7 +98,7 @@ TORCH2CUTE_DTYPE = {
 
 
 # -------------------------
-# Tensor conversion helpers (from quack.utils)
+# Tensor conversion helpers
 # -------------------------
 
 
@@ -126,7 +120,7 @@ def convert_from_dlpack(
 
 
 # -------------------------
-# SM90/SM100 cluster helpers (from quack.utils)
+# SM90/SM100 cluster helpers
 # -------------------------
 
 

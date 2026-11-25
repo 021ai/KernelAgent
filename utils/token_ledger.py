@@ -1,4 +1,4 @@
-"""Cross-process token usage ledger for KernelAgent LLM calls.
+"""Cross-process token usage ledger for ZJlabAgent LLM calls.
 
 Workers are spawned with the ``spawn`` multiprocessing context, so an
 in-memory counter in the parent process cannot observe calls made in worker

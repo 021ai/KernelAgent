@@ -180,7 +180,7 @@ def dsv4_hidden_norm_configs() -> List[Tuple[int, int]]:
 
 
 def ensure_oink_src_on_path() -> None:
-    """Make the in-repo KernelAgent Oink package importable without an editable install."""
+    """Make the in-repo ZJlabAgent Oink package importable without an editable install."""
     here = os.path.dirname(os.path.abspath(__file__))
     oink_src = os.path.abspath(os.path.join(here, "..", "..", "src"))
     if oink_src not in sys.path:

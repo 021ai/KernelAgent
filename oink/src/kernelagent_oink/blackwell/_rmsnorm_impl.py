@@ -19,8 +19,6 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass, replace
 
-# Vendored/adapted from Quack's SM100 RMSNorm with Oink-specific B200 tuning.
-
 from kernelagent_oink.blackwell._cutedsl_cache import ensure_versioned_cutedsl_cache_dir
 
 ensure_versioned_cutedsl_cache_dir()

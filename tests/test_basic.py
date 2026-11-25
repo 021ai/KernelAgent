@@ -22,7 +22,7 @@ def test_imports():
     from triton_kernel_agent.prompt_manager import PromptManager
 
     assert triton_kernel_agent is not None
-    assert TritonKernelAgent is not None
+    assert ZJlabAgent is not None
     assert WorkerManager is not None
     assert VerificationWorker is not None
     assert PromptManager is not None

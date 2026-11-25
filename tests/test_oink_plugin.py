@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Basic sanity tests for the optional KernelAgent-Oink plugin.
+"""Basic sanity tests for the optional ZJlabAgent-Oink plugin.
 
 These tests are written to be safe on CPU-only CI:
 - Oink itself is not installed as part of `pip install -e .`, so we import it

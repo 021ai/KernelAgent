@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""LLM Provider system for KernelAgent."""
+"""LLM Provider system for ZJlabAgent."""
 
 from .base import BaseProvider, LLMResponse, resolve_output_cap
 from .openai_provider import OpenAIProvider

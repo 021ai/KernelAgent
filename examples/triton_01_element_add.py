@@ -13,7 +13,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Element-wise addition example for KernelAgent."""
+"""Element-wise addition example for ZJlabAgent."""
 
 import sys
 import time

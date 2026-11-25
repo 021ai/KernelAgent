@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Model registry and configuration for KernelAgent."""
+"""Model registry and configuration for ZJlabAgent."""
 
 from typing import Type
 

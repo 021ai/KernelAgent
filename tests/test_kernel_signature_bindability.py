@@ -316,7 +316,7 @@ def _bundle(kernel_py: str) -> str:
 
 
 def _agent():
-    agent = TritonKernelAgent.__new__(TritonKernelAgent)
+    agent = TritonKernelAgent.__new__(ZJlabAgent)
     agent._kernel_backend = get_kernel_backend("musa")
     return agent
 

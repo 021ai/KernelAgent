@@ -30,7 +30,7 @@ class OpenAIProvider(OpenAICompatibleProvider):
         return "openai"
 
     def get_max_tokens_limit(self, model_name: str) -> int:
-        """Get the output-token limit used by KernelAgent requests."""
+        """Get the output-token limit used by ZJlabAgent requests."""
         if 'deepseek' in model_name.lower():
             # DeepSeek-V4.1-Flash burns much of its completion budget on
             # reasoning_tokens before content, so the 8192 registry default

@@ -228,7 +228,7 @@ def _plot(
             linewidth=5,
             markersize=7,
             color=COLOR_OINK,
-            label="KernelAgent-Oink (ours)",
+            label="ZJlabAgent-Oink (ours)",
         )
         ax.plot(
             x,
@@ -355,7 +355,7 @@ def _layernorm_file_for_suite(suite: str) -> str:
 
 def main() -> None:
     p = argparse.ArgumentParser(
-        description="Generate Quack-style SVG plots from KernelAgent-Oink suite JSONs."
+        description="Generate Quack-style SVG plots from ZJlabAgent-Oink suite JSONs."
     )
     p.add_argument(
         "--in-dir",

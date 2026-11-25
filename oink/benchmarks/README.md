@@ -1,4 +1,4 @@
-# Blackwell SM10x Benchmarks (KernelAgent-Oink vs Quack)
+# Blackwell SM10x Benchmarks (ZJlabAgent-Oink vs Quack)
 
 This folder contains SM10x (GB200 / GB300 / Blackwell) microbenchmarks for the
 Oink CuTeDSL kernels, comparing against Quack’s SM100 kernels where Quack
@@ -291,7 +291,7 @@ env PYTHONNOUSERSITE=1 CUTE_DSL_ARCH=sm_103 PYTORCH_ALLOC_CONF=expandable_segmen
 ## Notes
 
 - These scripts intentionally avoid importing any external Oink checkout so the
-  results reflect the in-tree KernelAgent-Oink kernels.
+  results reflect the in-tree ZJlabAgent-Oink kernels.
 - `src/kernelagent_oink/blackwell/rmsnorm_with_stage2.py` is a compatibility
   facade. The stage-2 scheduling policy lives in `_rmsnorm_impl.py`; keep the
   facade for downstream imports.

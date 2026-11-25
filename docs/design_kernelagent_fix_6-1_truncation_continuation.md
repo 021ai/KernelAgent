@@ -178,7 +178,7 @@ def resolve_output_cap(model_name: str, provider=None, default: int = 16384) -> 
   实例方法，因此不存在"被子类重写绕过"问题——`openai_provider.py` /
   `grok_provider.py` 的注册表原样保留（musacoder→16384、gpt-5.6→128000、
   gpt-5/o 系→32000、grok→128000、未登记→8192）；
-- **环境变量语义**：部署级断言，单模型部署形态使用（KernelAgent 每次运行只用
+- **环境变量语义**：部署级断言，单模型部署形态使用（ZJlabAgent 每次运行只用
   一个 `--model`）；多模型混跑不要设它，靠注册表；
 - **未登记模型**（registry else→8192）：行为与现状一致（保守钳制），可见性由
   worker 启动日志提供（4.1.2），不加注册表 WARNING 代码。

@@ -19,7 +19,7 @@ Currently overrides:
 - ``aten::_fused_rms_norm`` → ``rmsnorm_forward``
 - ``aten::_fused_rms_norm_backward`` → ``rmsnorm_backward``
 
-Follows the quack PR pattern: ``with_keyset=True``, fallback via ``call_boxed``.
+Uses ``with_keyset=True``, fallback via ``call_boxed``.
 Calls ``rmsnorm_forward`` / ``rmsnorm_backward`` directly to get all kernel
 optimizations (ptr fast-launch, atomic dW, _reduce_partial_sum_fp32).
 """
@@ -67,7 +67,7 @@ def _is_supported(input: torch.Tensor) -> bool:
 
 
 # ---------------------------------------------------------------------------
-# Reshape helpers (match quack's norms.py)
+# Reshape helpers
 # ---------------------------------------------------------------------------
 
 

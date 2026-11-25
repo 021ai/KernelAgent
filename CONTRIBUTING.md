@@ -1,6 +1,6 @@
-# Contributing to KernelAgent
+# Contributing to ZJlabAgent
 
-Thanks for your interest in improving KernelAgent! We aim to make
+Thanks for your interest in improving ZJlabAgent! We aim to make
 contributions straightforward, transparent, and welcoming.
 
 ## Code of Conduct
@@ -22,7 +22,7 @@ for end‑to‑end runs; basic tests do not require them.
 
 ```bash
 git clone <repository-url>
-cd KernelAgent
+cd ZJlabAgent
 
 # Using pip
 python -m venv .venv && source .venv/bin/activate
@@ -111,7 +111,7 @@ prompted by the bot during your PR, please complete the form here:
 https://code.facebook.com/cla
 
 ## License
-By contributing to KernelAgent, you agree that your contributions will be
+By contributing to ZJlabAgent, you agree that your contributions will be
 licensed under the `LICENSE` file in the root of this repository.
 
 ## Notes for Kernel/Template Contributions

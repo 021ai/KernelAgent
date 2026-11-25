@@ -159,7 +159,7 @@ def test_test_without_kernel_reference_passes():
 
 
 def make_agent(platform):
-    agent = TritonKernelAgent.__new__(TritonKernelAgent)
+    agent = TritonKernelAgent.__new__(ZJlabAgent)
     agent.provider = object()
     agent.model_name = "test-model"
     agent._platform_config = platform

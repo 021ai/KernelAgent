@@ -70,7 +70,7 @@ def run_pipeline(
         raise ValueError(
             f"Kernel backend {backend.name!r} does not support platform {platform.name!r}"
         )
-    # Select default KernelAgent model if not provided: prefer GPT-5 for Level 2/3
+    # Select default ZJlabAgent model if not provided: prefer GPT-5 for Level 2/3
     if dispatch_model is None:
         pp = str(problem_path)
         is_l2 = (
@@ -99,7 +99,7 @@ def run_pipeline(
         target_platform=target_platform,
     )
 
-    # Step 2: dispatch to KernelAgent
+    # Step 2: dispatch to ZJlabAgent
     out_dir = Path(run_dir) / "kernels_out"
     out_dir.mkdir(parents=True, exist_ok=True)
     # Resolve dispatch concurrency (support "auto")
@@ -166,13 +166,13 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument(
         "--dispatch-model",
         default=None,
-        help="KernelAgent model (default: gpt-5 for level2 problems, else o4-mini)",
+        help="ZJlabAgent model (default: gpt-5 for level2 problems, else o4-mini)",
     )
     p.add_argument(
         "--dispatch-jobs",
         type=str,
         default="2",
-        help="Max concurrent KernelAgent subgraph tasks (default: 2); use 'auto' to match subgraph count",
+        help="Max concurrent ZJlabAgent subgraph tasks (default: 2); use 'auto' to match subgraph count",
     )
     p.add_argument("--compose-model", default="o4-mini")
     p.add_argument("--workers", type=int, default=4)

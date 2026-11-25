@@ -335,7 +335,7 @@ def test_all_zero_candidate_is_never_excused_by_a_loose_tolerance(monkeypatch):
 
 
 # --- Multi-output references: a tuple/list reference is not a single tensor ---
-# The cp_seq_chunk_index_select case (KernelAgent case 6) returns
+# The cp_seq_chunk_index_select case (ZJlabAgent case 6) returns
 # (index_select(k_ag, 0, index), index_select(v_ag, 0, index)); the reference
 # sanity probe used to call ``expected.numel()`` on that tuple and crashed with
 # "AttributeError: 'tuple' object has no attribute 'numel'" on every round.
@@ -420,7 +420,7 @@ def test_degenerate_reference_still_rejects_a_non_zero_candidate():
 
 
 # --- Reference chunking must not fire when output rows do not scale with inputs[0] ---
-# moe_unpermute_mask (KernelAgent case 15): out rows = row_id_map.shape[1], while
+# moe_unpermute_mask (ZJlabAgent case 15): out rows = row_id_map.shape[1], while
 # pin has 32768 activation rows. The single-probe estimate multiplied the fixed
 # 4096-row output by 32768 rows, split into 512 slices and the concat collapsed
 # to all-zero, failing every round as "reference-unsupported".

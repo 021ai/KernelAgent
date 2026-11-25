@@ -1,4 +1,4 @@
-# KernelAgent 修复方案 2-2：MUSA bundle 语义体检（设计备忘录）
+# ZJlabAgent 修复方案 2-2：MUSA bundle 语义体检（设计备忘录）
 
 > 状态：设计已定稿，等待审核 / **已实施（2026-xx）**
 > 关联问题归类：**归类 2 —— bundle 自爆（glue 语义错误 / 工具链选错）**，不是算子正确性问题。
@@ -8,7 +8,7 @@
 
 ## 1. 问题陈述
 
-KernelAgent 生成一个 Native MUSA kernel 时得到 4 个文件（bundle）：
+ZJlabAgent 生成一个 Native MUSA kernel 时得到 4 个文件（bundle）：
 
 ```
 kernel.py        # Python 包装，必须导出 kernel_function()

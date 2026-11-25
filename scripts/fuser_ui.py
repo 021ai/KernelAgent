@@ -12,7 +12,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Gradio UI for FuserAgent (KernelAgent project)."""
+"""Gradio UI for FuserAgent (ZJlabAgent project)."""
 
 from __future__ import annotations
 
@@ -782,10 +782,10 @@ def build_interface() -> gr.Blocks:
     ui = FuserAgentUI()
     default_problem = ui.problem_choices[0][1] if ui.problem_choices else ""
 
-    with gr.Blocks(title="KernelAgent FuserAgent") as app:
+    with gr.Blocks(title="ZJlabAgent FuserAgent") as app:
         gr.Markdown(
             """
-# KernelAgent — FuserAgent
+# ZJlabAgent — FuserAgent
 
 Select a KernelBench problem, generate fusion-ready PyTorch subgraphs, and download the results.
 """

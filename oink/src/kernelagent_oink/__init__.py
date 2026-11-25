@@ -13,7 +13,7 @@
 # limitations under the License.
 
 """
-KernelAgent-Oink: Blackwell SM10x CuTeDSL kernels + optional vLLM plugin.
+ZJlabAgent-Oink: Blackwell SM10x CuTeDSL kernels + optional vLLM plugin.
 
 This package can be loaded as a vLLM "general plugin" (entrypoint group
 `vllm.general_plugins`). In that mode it registers Oink custom ops only when

@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""External available models for KernelAgent."""
+"""External available models for ZJlabAgent."""
 
 from utils.providers.model_config import ModelConfig
 from utils.providers.openai_provider import OpenAIProvider

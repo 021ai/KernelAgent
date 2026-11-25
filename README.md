@@ -1,6 +1,6 @@
-# KernelAgent — Multi‑Agent GPU Kernel Synthesis and Optimization
+# ZJlabAgent — Multi‑Agent GPU Kernel Synthesis and Optimization
 
-KernelAgent turns PyTorch programs into verified Triton kernels and optimize its performance. It was designed around KernelBench workloads and combines:
+ZJlabAgent turns PyTorch programs into verified Triton kernels and optimize its performance. It was designed around KernelBench workloads and combines:
 
 - Static problem analysis to decide whether to run a lightweight path or a full pipeline
 - LLM‑assisted refactoring that isolates fusable subgraphs
@@ -12,9 +12,9 @@ KernelAgent turns PyTorch programs into verified Triton kernels and optimize its
 
 ![](./assets/kernelagent2.excalidraw.svg)
 
-Every stage writes artifacts to a run directory under `.fuse/<run_id>/`, including the fused PyTorch code, `subgraphs.json`, individual KernelAgent sessions, and the final `compose_out/composed_kernel.py`.
+Every stage writes artifacts to a run directory under `.fuse/<run_id>/`, including the fused PyTorch code, `subgraphs.json`, individual ZJlabAgent sessions, and the final `compose_out/composed_kernel.py`.
 
-## KernelAgent Multi-Worker Optimization Pipeline Overview
+## ZJlabAgent Multi-Worker Optimization Pipeline Overview
 ![](./assets/opt_agent.svg)
 Every stage writes artifacts to a run directory under `.optimize/<run_id>/`, including the input Triton kernel, artifacts, individual optimization worker sessions, and the final `output/best_kernel.py`.
 
@@ -58,7 +58,7 @@ print(torch.xpu.device_count())  # Number of Intel GPUs
 ```bash
 git clone https://github.com/ScalingIntelligence/KernelBench.git
 ```
-Note: By default, KernelAgent UI searches for KernelBench at the same level as `KernelAgent`. (i.e. `../KernelBench`)
+Note: By default, ZJlabAgent UI searches for KernelBench at the same level as `KernelAgent`. (i.e. `../KernelBench`)
 
 ### Configure
 You can export keys directly or use an `.env` file that the CLIs load automatically.
@@ -103,7 +103,7 @@ PromptManager selects a specialized family template, and highly compatible
 verified historical implementations may be included as generation seeds.
 
 #### LLM Providers
-KernelAgent currently supports OpenAI and Anthropic out-of-the-box. You can also use a custom OpenAI endpoint.
+ZJlabAgent currently supports OpenAI and Anthropic out-of-the-box. You can also use a custom OpenAI endpoint.
 These can be configured in `.env` or via environment variables.
 ```bash
 # OpenAI (models like `o4-mini`, `gpt-5`)
@@ -121,7 +121,7 @@ More knobs live in `triton_kernel_agent/agent.py` and `Fuser/config.py`.
 
 ## End-to-End Kernel Generation Workflows
 
-- **Auto-route a KernelBench problem** — static analysis picks between the direct KernelAgent path and the full Fuser pipeline, with automatic fallback if the first attempt fails:
+- **Auto-route a KernelBench problem** — static analysis picks between the direct ZJlabAgent path and the full Fuser pipeline, with automatic fallback if the first attempt fails:
   ```bash
   python -m Fuser.auto_agent \
     --problem /abs/path/to/KernelBench/level1/19_ReLU.py \
@@ -157,7 +157,7 @@ More knobs live in `triton_kernel_agent/agent.py` and `Fuser/config.py`.
   ```
   `dispatch-jobs auto` matches the number of discovered subgraphs; artifacts are placed under `.fuse/<run_id>/`.
 
-- **Direct KernelAgent run** — bypass Fuser and provide a plain language problem description or a KernelBench snippet:
+- **Direct ZJlabAgent run** — bypass Fuser and provide a plain language problem description or a KernelBench snippet:
   ```python
   from triton_kernel_agent import TritonKernelAgent
 
@@ -194,7 +194,7 @@ More knobs live in `triton_kernel_agent/agent.py` and `Fuser/config.py`.
 
 ## End-to-End Kernel Optimization Workflows
 
-KernelAgent includes a hardware-guided optimization pipeline that iteratively improves a verified Triton kernel's performance using GPU profiling feedback.
+ZJlabAgent includes a hardware-guided optimization pipeline that iteratively improves a verified Triton kernel's performance using GPU profiling feedback.
 
 1. **Profile** — NCU collects 28 hardware metrics (compute utilization, memory bandwidth, cache hit rates, occupancy, stall breakdowns)
 2. **Roofline Analysis** — Classifies the kernel as memory-bound, compute-bound, or underutilized based on SOL (speed-of-light) percentages
@@ -248,7 +248,7 @@ cd examples && python run_opt_manager.py \
 
 ## Platform Support
 
-KernelAgent and Fuser support multiple GPU platforms and source backends:
+ZJlabAgent and Fuser support multiple GPU platforms and source backends:
 
 | Platform | Device String | Flag | Status |
 |----------|---------------|------|--------|
@@ -295,7 +295,7 @@ that did not beat the baseline (`NO_GAIN`), profiler/worker degradation
 
 ### Intel XPU Notes
 
-When targeting Intel XPU, KernelAgent automatically:
+When targeting Intel XPU, ZJlabAgent automatically:
 - Uses `device='xpu'` for all tensor allocations
 - Applies XPU-specific Triton optimizations (subgroup sizes, block sizes)
 - Generates appropriate device availability checks
@@ -320,7 +320,7 @@ A successful pipeline run yields a structure similar to:
   orchestrator/code.py.tgz         # fused PyTorch refactor
   subgraphs.json                   # shape-specialized subgraph descriptions
   kernels_out/
-    <subgraph_id>/*                # per-subgraph KernelAgent sessions
+    <subgraph_id>/*                # per-subgraph ZJlabAgent sessions
     summary.json                   # success/failure per subgraph
   compose_out/
     composed_kernel.py             # final Triton program + self-test
@@ -348,7 +348,7 @@ These artifacts are designed for reproducibility: you can re-run a single kernel
 - Install in editable mode with `pip install -e .[dev]`
 - Run the test suite with `pytest -v`
 - Follow the contribution guidelines in `CONTRIBUTING.md`
-- KernelAgent intentionally leaves Triton installation to the user so you can pin the version that matches your GPU driver/toolchain
+- ZJlabAgent intentionally leaves Triton installation to the user so you can pin the version that matches your GPU driver/toolchain
 
 ## Documentation & Community
 
@@ -356,4 +356,4 @@ These artifacts are designed for reproducibility: you can re-run a single kernel
 
 ## License
 
-KernelAgent is released under the Apache License 2.0; see `LICENSE`.
+ZJlabAgent is released under the Apache License 2.0; see `LICENSE`.

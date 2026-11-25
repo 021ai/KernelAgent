@@ -1,6 +1,6 @@
-# KernelAgent-Oink
+# ZJlabAgent-Oink
 
-KernelAgent-Oink is a lightweight **CuTeDSL (CUTLASS DSL) kernel package** for
+ZJlabAgent-Oink is a lightweight **CuTeDSL (CUTLASS DSL) kernel package** for
 NVIDIA Blackwell **SM10x** GPUs. It can be used standalone or loaded as a
 **vLLM general plugin**.
 

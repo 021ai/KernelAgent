@@ -1,4 +1,4 @@
-# KernelAgent 修复方案 1-1 / 1-2：验证框架不再吞掉真实错误（设计备忘录）
+# ZJlabAgent 修复方案 1-1 / 1-2：验证框架不再吞掉真实错误（设计备忘录）
 
 > 状态：已实施
 > 关联问题归类：**归类 A —— 验证框架「吞掉真实错误」，4 题死于脚手架而非算法**
@@ -8,7 +8,7 @@
 
 ## 1. 问题陈述
 
-KernelAgent 在 MUSA 后端下，`worker` 会先生成并运行一个「确定性校验套件」companion 测试
+ZJlabAgent 在 MUSA 后端下，`worker` 会先生成并运行一个「确定性校验套件」companion 测试
 （文件头带 `SUITE_MARKER = "# KERNELAGENT_EXPLICIT_CASE_SUITE_V1"`），它打印
 `KERNELAGENT_CASE_RESULTS=<json>` 行来上报每个 case 的覆盖情况。
 

@@ -65,7 +65,7 @@ def load_kernelbench_problem_map(
 
 
 class TritonKernelUI:
-    """Gradio UI wrapper for TritonKernelAgent"""
+    """Gradio UI wrapper for ZJlabAgent"""
 
     def __init__(self):
         """Initialize the UI"""

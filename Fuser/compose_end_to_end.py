@@ -16,7 +16,7 @@
 Compose an end-to-end backend kernel for the original KernelBench problem by
 leveraging:
   1) Fuser's subgraphs JSON (decomposition + shapes)
-  2) KernelAgent-generated backend kernels for those subgraphs
+  2) ZJlabAgent-generated backend kernels for those subgraphs
 
 We call an LLM to synthesize a final composed kernel that matches the original
 problem semantics, returning one complete Python file that exposes
@@ -31,7 +31,7 @@ Usage:
       [--model gpt-5] [--out-dir ./compose_out] [--verify]
 
 Notes:
-- Requires an available LLM provider configured via KernelAgent providers
+- Requires an available LLM provider configured via ZJlabAgent providers
   (e.g., OPENAI_API_KEY for OpenAI models).
 - Writes composed Python file to <out-dir>/composed_kernel.py and a
 composition summary JSON.
@@ -62,7 +62,7 @@ from triton_kernel_agent.kernel_backend import (
     extract_kernel_bundle,
 )
 
-# Reuse KernelAgent provider stack for LLM calls
+# Reuse ZJlabAgent provider stack for LLM calls
 try:
     from utils.providers.models import get_model_provider
 except Exception:
@@ -500,7 +500,7 @@ def _compose_musa(
     target_platform: str,
 ) -> dict[str, Any]:
     if get_model_provider is None:
-        raise SystemExit("KernelAgent providers unavailable")
+        raise SystemExit("ZJlabAgent providers unavailable")
     platform = get_platform(target_platform)
     backend = get_kernel_backend("musa")
     problem_code = _read_text(problem_path)
@@ -630,7 +630,7 @@ def compose(
 ) -> dict[str, Any]:
     if get_model_provider is None:
         raise SystemExit(
-            "KernelAgent providers unavailable; ensure package import and dependencies"
+            "ZJlabAgent providers unavailable; ensure package import and dependencies"
         )
 
     out_dir.mkdir(parents=True, exist_ok=True)

@@ -309,7 +309,7 @@ def test_generation_experience_uses_verified_test_reference(tmp_path):
     )
     recorded = []
     seen_directions = []
-    agent = TritonKernelAgent.__new__(TritonKernelAgent)
+    agent = TritonKernelAgent.__new__(ZJlabAgent)
     agent.logger = SimpleNamespace(info=lambda *_args: None,
                                    warning=lambda *_args: None)
     agent.log_dir = tmp_path

@@ -1,4 +1,4 @@
-"""Inspect and populate evidence-backed KernelAgent experiments.
+"""Inspect and populate evidence-backed ZJlabAgent experiments.
 
 Run with ``python -m scripts.experience_db --help`` from the repository root.
 """

@@ -1,4 +1,4 @@
-# KernelAgent 修复方案 3-1：kernel_function 调用契约统一 —— bind_kernel_call 单一事实源（设计备忘录）
+# ZJlabAgent 修复方案 3-1：kernel_function 调用契约统一 —— bind_kernel_call 单一事实源（设计备忘录）
 
 > 状态：**已实施 B1+B2（B3 二期暂缓，待授权后执行）**
 > 关联问题归类：**归类 3 —— 测试与 kernel 两个独立 LLM 生成物之间的隐式调用契约漂移**

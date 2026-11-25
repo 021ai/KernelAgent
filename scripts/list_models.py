@@ -31,7 +31,7 @@ load_dotenv()
 def main():
     """List all available models."""
     print("=" * 80)
-    print("KernelAgent - Available Models")
+    print("ZJlabAgent - Available Models")
     print("=" * 80)
 
     models = get_available_models()

@@ -13,7 +13,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Fused dot-compress operation example for KernelAgent."""
+"""Fused dot-compress operation example for ZJlabAgent."""
 
 import sys
 import time

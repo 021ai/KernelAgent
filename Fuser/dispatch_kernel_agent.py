@@ -13,11 +13,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 """
-Dispatch subgraphs (from subgraphs.json) to KernelAgent to generate Triton kernels.
+Dispatch subgraphs (from subgraphs.json) to ZJlabAgent to generate Triton kernels.
 
 For each JSON item (a unique, shape-specific subgraph), we synthesize a clear
 problem description that enumerates ops, exact shapes, and a PyTorch reference
-function. We then invoke TritonKernelAgent to generate and verify a kernel.
+function. We then invoke ZJlabAgent to generate and verify a kernel.
 
 Outputs:
 - A per-subgraph directory containing the agent session artifacts
@@ -29,7 +29,7 @@ Usage:
 
 Requirements:
 - OPENAI_API_KEY (.env in CWD or environment)
-- jinja2 installed (used by KernelAgent prompt manager)
+- jinja2 installed (used by ZJlabAgent prompt manager)
 """
 
 from __future__ import annotations
@@ -359,14 +359,14 @@ def run(
     test_timeout_s: int = 30,
     kernel_backend: str = "triton",
 ) -> Path:
-    """Dispatch subgraphs to KernelAgent with optional parallelism.
+    """Dispatch subgraphs to ZJlabAgent with optional parallelism.
 
     jobs controls the number of concurrent subgraph generations. Default=1
     preserves previous behavior and avoids GPU/LLM contention.
     """
-    if TritonKernelAgent is None:
+    if ZJlabAgent is None:
         raise SystemExit(
-            "TritonKernelAgent not available. Ensure the package is importable."
+            "ZJlabAgent not available. Ensure the package is importable."
         )
 
     with subgraphs_path.open("r", encoding="utf-8") as f:
@@ -395,7 +395,7 @@ def run(
         sg_dir.mkdir(parents=True, exist_ok=True)
         (sg_dir / "problem.txt").write_text(pdesc, encoding="utf-8")
 
-        # Pin KernelAgent concurrency defaults: 4 workers, max_iters rounds
+        # Pin ZJlabAgent concurrency defaults: 4 workers, max_iters rounds
         local_agent = TritonKernelAgent(
             num_workers=4,
             max_rounds=max_iters,
@@ -492,7 +492,7 @@ def run(
 def main(argv: list[str] | None = None) -> int:
     load_dotenv()
     p = argparse.ArgumentParser(
-        description="Generate backend kernels for subgraphs via KernelAgent"
+        description="Generate backend kernels for subgraphs via ZJlabAgent"
     )
     p.add_argument(
         "--subgraphs", required=True, help="Path to subgraphs.json produced by Fuser"
@@ -503,7 +503,7 @@ def main(argv: list[str] | None = None) -> int:
         help="Output directory for per-subgraph artifacts",
     )
     p.add_argument(
-        "--agent-model", default=None, help="Override KernelAgent model name (optional)"
+        "--agent-model", default=None, help="Override ZJlabAgent model name (optional)"
     )
     p.add_argument(
         "--jobs",

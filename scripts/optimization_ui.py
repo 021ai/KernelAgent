@@ -592,12 +592,12 @@ def build_interface() -> gr.Blocks:
     default_gpu = gpu_choices[0] if gpu_choices else ""
 
     with gr.Blocks(
-        title="KernelAgent — Optimization UI",
+        title="ZJlabAgent — Optimization UI",
         theme=gr.themes.Soft(),
         css=".worker-log textarea { background-color: #f5f5f5 !important; }",
     ) as app:
         gr.Markdown(
-            "# KernelAgent — Kernel Optimization\n\n"
+            "# ZJlabAgent — Kernel Optimization\n\n"
             "Hardware-guided optimization: NCU profiling, roofline analysis, "
             "LLM bottleneck diagnosis, and iterative refinement.\n\n"
             "We have prepared **three examples** to get started — pick one "

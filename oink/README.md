@@ -153,5 +153,4 @@ env PYTHONNOUSERSITE=1 CUTE_DSL_ARCH=sm_103 PYTORCH_ALLOC_CONF=expandable_segmen
 | What | Link |
 |---|---|
 | Quack baseline | https://github.com/Dao-AILab/quack |
-| KernelAgent | https://github.com/meta-pytorch/KernelAgent |
 | vLLM Oink RMSNorm PR | https://github.com/vllm-project/vllm/pull/31828 |

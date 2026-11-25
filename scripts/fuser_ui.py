@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Copyright (c) Meta Platforms, Inc. and affiliates.
+# Copyright (c) The KernelAgent Authors.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -12,7 +12,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Gradio UI for FuserAgent (KernelFalcon project)."""
+"""Gradio UI for FuserAgent (KernelAgent project)."""
 
 from __future__ import annotations
 
@@ -782,10 +782,10 @@ def build_interface() -> gr.Blocks:
     ui = FuserAgentUI()
     default_problem = ui.problem_choices[0][1] if ui.problem_choices else ""
 
-    with gr.Blocks(title="KernelFalcon FuserAgent") as app:
+    with gr.Blocks(title="KernelAgent FuserAgent") as app:
         gr.Markdown(
             """
-# 🦅 KernelFalcon — FuserAgent
+# KernelAgent — FuserAgent
 
 Select a KernelBench problem, generate fusion-ready PyTorch subgraphs, and download the results.
 """

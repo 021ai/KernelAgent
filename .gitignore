@@ -113,7 +113,7 @@ dmypy.json
 # Cython debug symbols
 cython_debug/
 
-# KernelFalcon specific
+# KernelAgent specific
 triton_kernel_logs/
 *.log
 session_*/

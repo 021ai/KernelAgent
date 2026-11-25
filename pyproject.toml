@@ -10,7 +10,7 @@ readme = "README.md"
 requires-python = ">=3.10,<3.13"
 license = {file = "LICENSE"}
 authors = [
-    {name = "PyTorch Labs"},
+    {name = "KernelAgent Developers"},
 ]
 keywords = ["triton", "gpu", "kernel", "generation", "llm", "ai"]
 classifiers = [
@@ -49,11 +49,6 @@ kernel-agent = "scripts.triton_ui:main"
 list-models = "scripts.list_models:main"
 optimization-ui = "scripts.optimization_ui:main"
 pipeline-ui = "scripts.pipeline_ui:main"
-
-[project.urls]
-"Homepage" = "https://github.com/pytorch-labs/KernelAgent"
-"Bug Tracker" = "https://github.com/pytorch-labs/KernelAgent/issues"
-"Repository" = "https://github.com/pytorch-labs/KernelAgent"
 
 [tool.setuptools.packages.find]
 include = ["triton_kernel_agent*", "kernel_perf_agent*", "Fuser*", "scripts", "utils"]

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-# Copyright (c) Meta Platforms, Inc. and affiliates.
+# Copyright (c) The KernelAgent Authors.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.

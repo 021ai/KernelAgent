@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Copyright (c) Meta Platforms, Inc. and affiliates.
+# Copyright (c) The KernelAgent Authors.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -507,9 +507,9 @@ def build_interface() -> gr.Blocks:
     default_problem = ui.problem_choices[0][0] if ui.problem_choices else ""
     default_problem_path = ui.problem_choices[0][1] if ui.problem_choices else ""
 
-    with gr.Blocks(title="KernelFalcon — Pipeline UI", theme=gr.themes.Soft()) as app:
+    with gr.Blocks(title="KernelAgent — Pipeline UI", theme=gr.themes.Soft()) as app:
         gr.Markdown("""
-# 🦅 KernelFalcon — End-to-End Pipeline
+# KernelAgent — End-to-End Pipeline
 
 Run the extract → dispatch → compose pipeline on KernelBench problems and download composed artifacts.
 """)

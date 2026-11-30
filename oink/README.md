@@ -30,7 +30,7 @@ export CUTE_DSL_ARCH=sm_103    # GB300 / SM103 on the current CuTeDSL host
 
 ## Install
 
-From the `KernelAgent` repo root:
+From the `ZJlabAgent` repo root:
 
 ```bash
 pip install -e ./oink

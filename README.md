@@ -58,7 +58,7 @@ print(torch.xpu.device_count())  # Number of Intel GPUs
 ```bash
 git clone https://github.com/ScalingIntelligence/KernelBench.git
 ```
-Note: By default, ZJlabAgent UI searches for KernelBench at the same level as `KernelAgent`. (i.e. `../KernelBench`)
+Note: By default, ZJlabAgent UI searches for KernelBench at the same level as `ZJlabAgent`. (i.e. `../KernelBench`)
 
 ### Configure
 You can export keys directly or use an `.env` file that the CLIs load automatically.

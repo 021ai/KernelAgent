@@ -1,5 +1,7 @@
 # ZJlabAgent-Oink
 
+This plugin carries forward the Oink implementation and historical Blackwell benchmark figures from upstream [KernelAgent](https://github.com/meta-pytorch/KernelAgent/tree/e0647170da36ef9b059ac0bd3d60103aa4ed378b/oink). The Quack references in the source and benchmark documentation identify its role in the implementation and comparisons.
+
 ZJlabAgent-Oink is a lightweight **CuTeDSL (CUTLASS DSL) kernel package** for
 NVIDIA Blackwell **SM10x** GPUs. It can be used standalone or loaded as a
 **vLLM general plugin**.

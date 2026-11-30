@@ -200,9 +200,11 @@ def render_gate_protocol_md(out_path: Path) -> Path:
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     text = "\n".join(lines)
-    out_path.write_text(text, encoding="utf-8")
+    out_path.write_text(text, encoding="utf-8", newline="\n")
     sidecar = out_path.with_suffix(out_path.suffix + ".json")
     sidecar.write_text(
-        json.dumps(p.to_dict(), indent=2, sort_keys=True), encoding="utf-8"
+        json.dumps(p.to_dict(), indent=2, sort_keys=True),
+        encoding="utf-8",
+        newline="\n",
     )
     return out_path

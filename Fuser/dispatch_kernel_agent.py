@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-# Copyright (c) The ZJlabAgent Authors.
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# Modified for ZJlabAgent. See repository history for changes.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -489,6 +490,21 @@ def run(
     return out_summary
 
 
+def resolve_dispatch_jobs(jobs: int | str, subgraphs_path: Path) -> int:
+    """Convert an explicit limit or the subgraph count to a worker count."""
+    if isinstance(jobs, str) and jobs.strip().lower() == "auto":
+        try:
+            subgraphs = json.loads(subgraphs_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError, RecursionError):
+            return 1
+        return max(1, len(subgraphs)) if isinstance(subgraphs, list) else 1
+
+    try:
+        return max(1, int(jobs))
+    except (TypeError, ValueError, OverflowError):
+        return 1
+
+
 def main(argv: list[str] | None = None) -> int:
     load_dotenv()
     p = argparse.ArgumentParser(
@@ -542,25 +558,11 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     out_dir = Path(args.out_dir).resolve()
 
-    # Resolve jobs (support "auto")
-    try:
-        if isinstance(args.jobs, str) and args.jobs.strip().lower() == "auto":
-            try:
-                with subgraphs_path.open("r", encoding="utf-8") as f:
-                    _items = json.load(f)
-                jobs_val = max(1, int(len(_items))) if isinstance(_items, list) else 1
-            except Exception:
-                jobs_val = 1
-        else:
-            jobs_val = max(1, int(args.jobs))
-    except Exception:
-        jobs_val = 1
-
     summary_path = run(
         subgraphs_path,
         out_dir,
         agent_model=args.agent_model,
-        jobs=jobs_val,
+        jobs=resolve_dispatch_jobs(args.jobs, subgraphs_path),
         target_platform=args.target_platform,
         kernel_backend=args.kernel_backend,
         no_cusolver=args.no_cusolver,

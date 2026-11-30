@@ -9,7 +9,8 @@ description = "CuTeDSL kernels for Blackwell SM10x (SM100-SM103), shipped as a v
 readme = "README.md"
 requires-python = ">=3.10"
 license = {text = "Apache-2.0"}
-authors = [{name = "ZJlabAgent Developers"}]
+authors = [{name = "PyTorch Labs"}]
+maintainers = [{name = "ZJlabAgent Developers"}]
 keywords = ["cuda", "cutlass", "cute", "cutedsl", "blackwell", "sm100", "sm103", "gb300", "vllm"]
 classifiers = [
   "License :: OSI Approved :: Apache Software License",

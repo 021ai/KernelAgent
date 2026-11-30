@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-# Copyright (c) The ZJlabAgent Authors.
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# Modified for ZJlabAgent. See repository history for changes.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -214,6 +215,8 @@ def extract_subgraphs_to_json(
     llm_timeout_s: int,
     run_timeout_s: int,
     target_platform: str = "cuda",
+    *,
+    out_root: Path | None = None,
 ) -> tuple[Path, Path]:
     """Run Fuser to produce fused code, then use LLM to emit subgraphs JSON.
 
@@ -235,8 +238,8 @@ def extract_subgraphs_to_json(
         target_platform=target_platform,
     )
     run_id = new_run_id()
-    base_dir = Path.cwd() / ".fuse"
-    base_dir.mkdir(exist_ok=True)
+    base_dir = Path.cwd() / ".fuse" if out_root is None else out_root.resolve()
+    base_dir.mkdir(parents=True, exist_ok=True)
     dirs = make_run_dirs(base_dir, run_id)
 
     orch = Orchestrator(

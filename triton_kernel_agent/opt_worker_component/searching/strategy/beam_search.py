@@ -1,4 +1,5 @@
-# Copyright (c) The ZJlabAgent Authors.
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# Modified for ZJlabAgent. See repository history for changes.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -21,6 +22,8 @@ members expanded each round (defaults to all of them).
 """
 
 import logging
+from collections.abc import Iterator
+from itertools import product
 from typing import Any
 
 from ..history.models import ProgramEntry, ProgramMetrics
@@ -142,22 +145,46 @@ class BeamSearchStrategy(SearchStrategy):
         Returns:
             List of candidate specs for workers
         """
-        parents_to_expand = self.top_kernels[: self._effective_num_parents]
-        candidates: list[dict[str, Any]] = []
-        for rank, kernel in enumerate(parents_to_expand):
-            for bottleneck_id in range(1, self.num_bottlenecks + 1):
-                for model in self._expansion_models:
-                    for sample_idx in range(self.samples_per_prompt):
-                        candidates.append(
-                            {
-                                "parent": kernel,
-                                "bottleneck_id": bottleneck_id,
-                                "kernel_rank": rank,
-                                "openai_model": model,
-                                "sample_idx": sample_idx,
-                            }
-                        )
-        return candidates
+        parents = enumerate(self.top_kernels[: self._effective_num_parents])
+        expansion = product(
+            parents,
+            range(1, self.num_bottlenecks + 1),
+            self._expansion_models,
+            range(self.samples_per_prompt),
+        )
+        return [
+            {
+                "parent": kernel,
+                "bottleneck_id": bottleneck,
+                "kernel_rank": rank,
+                "openai_model": model,
+                "sample_idx": sample,
+            }
+            for (rank, kernel), bottleneck, model, sample in expansion
+        ]
+
+    def _verified_programs(
+        self, results: list[dict[str, Any]], round_num: int
+    ) -> Iterator[tuple[ProgramEntry, str | None]]:
+        previous_fingerprints = {
+            entry.kernel_code: entry.ptx_hash
+            for entry in self.top_kernels
+            if entry.ptx_hash
+        }
+        for result in results:
+            if not result.get("success"):
+                continue
+            source = result["kernel_code"]
+            entry = ProgramEntry(
+                program_id=f"r{round_num}_w{result['worker_id']}",
+                kernel_code=source,
+                metrics=ProgramMetrics(time_ms=result["time_ms"]),
+                problem_id=self.problem_id,
+                parent_id=result.get("parent_id"),
+                generation=round_num,
+                ptx_hash=result.get("ptx_hash") or previous_fingerprints.get(source),
+            )
+            yield entry, result.get("openai_model")
 
     def update_with_results(
         self, results: list[dict[str, Any]], round_num: int
@@ -171,66 +198,30 @@ class BeamSearchStrategy(SearchStrategy):
             results: Worker results
             round_num: Current round number
         """
-        # Build a (kernel_code → ptx_hash) lookup from the current beam.
-        # If a worker returned an *unchanged* parent (i.e. its LLM did not
-        # improve the kernel), the worker reports ptx_hash=None even though
-        # the parent's hash is already known to the strategy.  Falling back
-        # to that hash lets PTX dedup correctly merge such results with
-        # the existing parent entry.
-        ptx_by_kernel_code: dict[str, str] = {
-            p.kernel_code: p.ptx_hash for p in self.top_kernels if p.ptx_hash
-        }
-
-        # Add successful results
         new_entries: list[ProgramEntry] = []
         entry_models: dict[str, str | None] = {}
-        for result in results:
-            if result.get("success"):
-                program_id = f"r{round_num}_w{result['worker_id']}"
-                ptx_hash = result.get("ptx_hash") or ptx_by_kernel_code.get(
-                    result.get("kernel_code", "")
-                )
-                entry = ProgramEntry(
-                    program_id=program_id,
-                    kernel_code=result["kernel_code"],
-                    metrics=ProgramMetrics(time_ms=result["time_ms"]),
-                    problem_id=self.problem_id,
-                    parent_id=result.get("parent_id"),
-                    generation=round_num,
-                    ptx_hash=ptx_hash,
-                )
-                new_entries.append(entry)
-                entry_models[program_id] = result.get("openai_model")
-                if self.database:
-                    self.database.add_program(entry)
+        for entry, model in self._verified_programs(results, round_num):
+            new_entries.append(entry)
+            entry_models[entry.program_id] = model
+            if self.database:
+                self.database.add_program(entry)
 
-        # Combine old beam + new results into the candidate pool.
-        all_candidates = self.top_kernels + new_entries
-
-        # Dedup by PTX fingerprint: entries with the same normalized PTX are
-        # the same kernel at the compiler level, so keep only the fastest
-        # per fingerprint.  Entries with ``ptx_hash is None`` (capture
-        # failed) are treated as singletons so we never accidentally merge
-        # them together.
-        dedup_before = len(all_candidates)
-        pooled = self._dedup_by_ptx(all_candidates)
-        dedup_after = len(pooled)
-
-        # Sort surviving representatives by runtime and truncate to beam width.
-        pooled.sort(key=lambda x: x.metrics.time_ms)
-        self.top_kernels = pooled[: self.num_top_kernels]
+        pool = self.top_kernels + new_entries
+        representatives = self._dedup_by_ptx(pool)
+        self.top_kernels = sorted(
+            representatives, key=lambda entry: entry.metrics.time_ms
+        )[: self.num_top_kernels]
 
         if self.database:
             self.database.save()
 
-        # Log update
         if new_entries:
             best_new_entry = min(new_entries, key=lambda e: e.metrics.time_ms)
             best_new_model = entry_models.get(best_new_entry.program_id)
             model_tag = f" [{best_new_model}]" if best_new_model else ""
             self.logger.info(
                 f"Round {round_num}: {len(new_entries)} successful, "
-                f"PTX dedup {dedup_before}→{dedup_after}, "
+                f"PTX dedup {len(pool)}→{len(representatives)}, "
                 f"best new: {best_new_entry.metrics.time_ms:.4f}ms{model_tag}"
             )
 

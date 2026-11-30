@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-# Copyright (c) The ZJlabAgent Authors.
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# Modified for ZJlabAgent. See repository history for changes.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -35,9 +36,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from pathlib import Path
 
 from .subgraph_extractor import extract_subgraphs_to_json
+from .dispatch_kernel_agent import resolve_dispatch_jobs
 from .dispatch_kernel_agent import run as dispatch_run
 from .compose_end_to_end import compose
 from triton_kernel_agent.platform_config import get_platform_choices, get_platform
@@ -70,26 +73,12 @@ def run_pipeline(
         raise ValueError(
             f"Kernel backend {backend.name!r} does not support platform {platform.name!r}"
         )
-    # Select default ZJlabAgent model if not provided: prefer GPT-5 for Level 2/3
     if dispatch_model is None:
-        pp = str(problem_path)
-        is_l2 = (
-            ("/KernelBench/KernelBench/level2/" in pp)
-            or ("/KernelBench/level2/" in pp)
-            or ("level2/" in pp)
-        )
-        is_l3 = (
-            ("/KernelBench/KernelBench/level3/" in pp)
-            or ("/KernelBench/level3/" in pp)
-            or ("level3/" in pp)
-        )
-        if is_l2 or is_l3:
-            dispatch_model = "gpt-5"
-        else:
-            dispatch_model = "o4-mini"
+        problem_location = problem_path.as_posix()
+        advanced_level = any(f"level{level}/" in problem_location for level in (2, 3))
+        dispatch_model = "gpt-5" if advanced_level else "o4-mini"
 
-    # Step 1: extract
-    run_dir, subgraphs_path = extract_subgraphs_to_json(
+    work_dir, extracted_subgraphs = extract_subgraphs_to_json(
         problem_path=problem_path,
         model_name=extract_model,
         workers=workers,
@@ -97,45 +86,31 @@ def run_pipeline(
         llm_timeout_s=llm_timeout_s,
         run_timeout_s=run_timeout_s,
         target_platform=target_platform,
+        out_root=out_root,
     )
+    run_dir = Path(work_dir)
+    subgraphs_path = Path(extracted_subgraphs)
 
-    # Step 2: dispatch to ZJlabAgent
-    out_dir = Path(run_dir) / "kernels_out"
-    out_dir.mkdir(parents=True, exist_ok=True)
-    # Resolve dispatch concurrency (support "auto")
-    jobs_val: int
-    if isinstance(dispatch_jobs, str) and dispatch_jobs.strip().lower() == "auto":
-        try:
-            with Path(subgraphs_path).open("r", encoding="utf-8") as f:
-                _items = json.load(f)
-            jobs_val = max(1, int(len(_items))) if isinstance(_items, list) else 1
-        except Exception:
-            jobs_val = 1
-    else:
-        try:
-            jobs_val = max(1, int(dispatch_jobs))
-        except Exception:
-            jobs_val = 1
-
+    kernels_dir = run_dir / "kernels_out"
+    kernels_dir.mkdir(parents=True, exist_ok=True)
     summary_path = dispatch_run(
-        subgraphs_path=Path(subgraphs_path),
-        out_dir=out_dir,
+        subgraphs_path=subgraphs_path,
+        out_dir=kernels_dir,
         agent_model=dispatch_model,
-        jobs=jobs_val,
+        jobs=resolve_dispatch_jobs(dispatch_jobs, subgraphs_path),
         target_platform=target_platform,
         kernel_backend=kernel_backend,
         max_iters=max_iters,
         test_timeout_s=test_timeout_s,
     )
 
-    # Step 3: compose end-to-end
-    compose_out = Path(run_dir) / "compose_out"
-    compose_out.mkdir(parents=True, exist_ok=True)
-    comp_res = compose(
+    composition_dir = run_dir / "compose_out"
+    composition_dir.mkdir(parents=True, exist_ok=True)
+    composition = compose(
         problem_path=problem_path,
-        subgraphs_path=Path(subgraphs_path),
+        subgraphs_path=subgraphs_path,
         kernels_summary_path=summary_path,
-        out_dir=compose_out,
+        out_dir=composition_dir,
         model_name=compose_model,
         verify=verify,
         max_iters=compose_max_iters,
@@ -146,7 +121,7 @@ def run_pipeline(
         "run_dir": str(run_dir),
         "subgraphs": str(subgraphs_path),
         "kernels_summary": str(summary_path),
-        "composition": comp_res,
+        "composition": composition,
     }
 
 
@@ -166,7 +141,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument(
         "--dispatch-model",
         default=None,
-        help="ZJlabAgent model (default: gpt-5 for level2 problems, else o4-mini)",
+        help="ZJlabAgent model (default: gpt-5 for level2 or level3 problems, else o4-mini)",
     )
     p.add_argument(
         "--dispatch-jobs",
@@ -194,7 +169,9 @@ def main(argv: list[str] | None = None) -> int:
         choices=get_kernel_backend_choices(),
         help="Kernel source backend (default: triton)",
     )
-    p.add_argument("--test-timeout-s", type=int, default=30)
+    p.add_argument(
+        "--test-timeout-s", type=int, help="Per-test timeout (defaults to --run-timeout-s)"
+    )
     args = p.parse_args(argv)
 
     problem_path = Path(args.problem).resolve()
@@ -218,20 +195,17 @@ def main(argv: list[str] | None = None) -> int:
             compose_max_iters=args.compose_max_iters,
             target_platform=args.target_platform,
             kernel_backend=args.kernel_backend,
-            test_timeout_s=args.run_timeout_s,
+            test_timeout_s=(
+                args.run_timeout_s if args.test_timeout_s is None else args.test_timeout_s
+            ),
         )
         print(json.dumps(res, indent=2))
         return 0
-    except SystemExit as e:
+    except SystemExit as exc:
         try:
-            return int(e.code) if e.code is not None else 1
-        except Exception:
-            try:
-                import sys as _sys
-
-                print(str(e), file=_sys.stderr)
-            except Exception:
-                pass
+            return int(exc.code) if exc.code is not None else 1
+        except (TypeError, ValueError, OverflowError):
+            print(str(exc), file=sys.stderr)
             return 1
     except Exception as e:
         print(f"pipeline failed: {e}")

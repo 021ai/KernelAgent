@@ -72,3 +72,17 @@ class TestForkBackdoorClosed:
         monkeypatch.setenv(MP_METHOD_ENV, "not_a_method")
         with pytest.raises(ValueError, match="not in"):
             primitives_for("cuda")
+
+    @pytest.mark.parametrize("method", ["default", "forkserver"])
+    def test_spawn_only_platforms_reject_other_contexts(self, monkeypatch, method):
+        monkeypatch.setenv(MP_METHOD_ENV, method)
+        with pytest.raises(ValueError, match="forbidden"):
+            primitives_for("xpu")
+
+    def test_forkserver_uses_available_host_context(self, monkeypatch):
+        monkeypatch.setenv(MP_METHOD_ENV, "forkserver")
+        if "forkserver" in mp.get_all_start_methods():
+            assert mp_context_for("cuda").get_start_method() == "forkserver"
+        else:
+            with pytest.raises(ValueError, match="unavailable on this host"):
+                mp_context_for("cuda")

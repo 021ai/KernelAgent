@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+
 import sys
 from pathlib import Path
 
@@ -50,8 +52,9 @@ class TestSingleConfigFrozenAndInjected:
         first = p1.read_bytes()
         p2 = freeze_orchestration_config(cfg, tmp_path / "a.yml")
         assert p2.read_bytes() == first  # 幂等
-        # Sidecar sha256 written.
-        assert (tmp_path / "a.yml.sha256").exists()
+        sidecar = (tmp_path / "a.yml.sha256").read_text(encoding="utf-8")
+        assert sidecar == f"{hashlib.sha256(first).hexdigest()}  a.yml\n"
+        assert b"\r\n" not in first
 
     def test_unknown_key_rejected_by_name(self, tmp_path):
         cfg_path = _write_yaml(tmp_path / "bad.yml", {"num_kernel_seeds": 4, "bogus": 1})

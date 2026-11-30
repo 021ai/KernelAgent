@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 
+from Fuser import pipeline
 from Fuser.compose_end_to_end import _load_kernels_from_summary
 from Fuser.dispatch_kernel_agent import _synthesize_problem_description
 from Fuser.pipeline import run_pipeline
@@ -107,6 +108,62 @@ def test_pipeline_rejects_incompatible_backend(tmp_path: Path):
             target_platform="cuda",
             kernel_backend="musa",
         )
+
+
+def test_pipeline_cli_wires_run_options_and_stage_artifacts(tmp_path, monkeypatch, capsys):
+    problem = tmp_path / "level2" / "problem.py"
+    problem.parent.mkdir()
+    problem.touch()
+    out_root = tmp_path / "reports"
+    run_dir = out_root / "run"
+    subgraphs = run_dir / "subgraphs.json"
+    summary = run_dir / "kernels_out" / "summary.json"
+    stages = []
+
+    def extract(**options):
+        stages.append("extract")
+        assert options["out_root"] == out_root
+        assert options["run_timeout_s"] == 90
+        assert options["target_platform"] == "musa"
+        run_dir.mkdir(parents=True)
+        subgraphs.write_text("[{}, {}, {}]", encoding="utf-8")
+        return run_dir, subgraphs
+
+    def dispatch(**options):
+        stages.append("dispatch")
+        assert options["subgraphs_path"] == subgraphs
+        assert options["out_dir"] == summary.parent
+        assert summary.parent.is_dir()
+        assert options["agent_model"] == "gpt-5"
+        assert options["jobs"] == 3
+        assert options["test_timeout_s"] == 7
+        assert options["kernel_backend"] == "musa"
+        return summary
+
+    def compose(**options):
+        stages.append("compose")
+        assert options["kernels_summary_path"] == summary
+        assert options["out_dir"] == run_dir / "compose_out"
+        assert options["out_dir"].is_dir()
+        assert options["verify"]
+        return {"success": True}
+
+    monkeypatch.setattr(pipeline, "extract_subgraphs_to_json", extract)
+    monkeypatch.setattr(pipeline, "dispatch_run", dispatch)
+    monkeypatch.setattr(pipeline, "compose", compose)
+    assert pipeline.main([
+        "--problem", str(problem), "--out-root", str(out_root),
+        "--target-platform", "musa", "--kernel-backend", "musa",
+        "--dispatch-jobs", "auto", "--run-timeout-s", "90",
+        "--test-timeout-s", "7", "--verify",
+    ]) == 0
+    assert stages == ["extract", "dispatch", "compose"]
+    assert json.loads(capsys.readouterr().out) == {
+        "run_dir": str(run_dir),
+        "subgraphs": str(subgraphs),
+        "kernels_summary": str(summary),
+        "composition": {"success": True},
+    }
 
 
 def test_bundle_file_contract():

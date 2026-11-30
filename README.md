@@ -1,5 +1,7 @@
 # ZJlabAgent — Multi‑Agent GPU Kernel Synthesis and Optimization
 
+ZJlabAgent is maintained as a fork of [KernelAgent](https://github.com/meta-pytorch/KernelAgent) from PyTorch Labs. The upstream reference for the current cleanup is [e064717](https://github.com/meta-pytorch/KernelAgent/commit/e0647170da36ef9b059ac0bd3d60103aa4ed378b). The fork adds MUSA native bundles and platform support, versioned task contracts, experience data tooling, and evaluation workflows. See [the cleanup design](docs/deep-clean-design.md) for the behavior of the reworked paths.
+
 ZJlabAgent turns PyTorch programs into verified Triton kernels and optimize its performance. It was designed around KernelBench workloads and combines:
 
 - Static problem analysis to decide whether to run a lightweight path or a full pipeline

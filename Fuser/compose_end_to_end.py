@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-# Copyright (c) The ZJlabAgent Authors.
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# Modified for ZJlabAgent. See repository history for changes.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.

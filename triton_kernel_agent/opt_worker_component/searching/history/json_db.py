@@ -1,4 +1,5 @@
-# Copyright (c) The ZJlabAgent Authors.
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# Modified for ZJlabAgent. See repository history for changes.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -12,17 +13,13 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""JSON file-based program database implementation.
+"""Program history stored as complete JSON snapshots by the manager."""
 
-Thread safety: Uses file locking for save operations.
-Process safety: Only manager process should write; workers return results via queue.
-"""
-
-import fcntl
 import json
 import random
 from datetime import datetime
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from typing import Any
 
 from .store import ProgramDatabase
@@ -32,8 +29,8 @@ from .models import ProgramEntry, ProgramMetrics
 class JSONProgramDatabase(ProgramDatabase):
     """JSON file-based program database.
 
-    This implementation stores all programs in a single JSON file with
-    file locking for concurrent access safety.
+    Saves publish a complete snapshot. If writes overlap, the last published
+    snapshot wins.
     """
 
     def __init__(self, path: Path | str):
@@ -106,22 +103,34 @@ class JSONProgramDatabase(ProgramDatabase):
         return len(self.programs)
 
     def save(self) -> None:
-        """Save to JSON with file locking."""
-        self.path.parent.mkdir(parents=True, exist_ok=True)
+        """Publish a complete snapshot after it has been written and closed."""
+        target = self.path.resolve()
+        target.parent.mkdir(parents=True, exist_ok=True)
+        programs = self.programs.copy()
+        snapshot = {"programs": [self._entry_to_dict(entry) for entry in programs.values()]}
 
-        data = {"programs": [self._entry_to_dict(p) for p in self.programs.values()]}
-
-        with open(self.path, "w") as f:
-            fcntl.flock(f.fileno(), fcntl.LOCK_EX)
-            json.dump(data, f, indent=2, default=str)
-            fcntl.flock(f.fileno(), fcntl.LOCK_UN)
+        pending = NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=target.parent,
+            prefix=f".{target.name}.",
+            suffix=".tmp",
+            delete=False,
+        )
+        pending_path = Path(pending.name)
+        try:
+            with pending:
+                json.dump(snapshot, pending, indent=2, default=str)
+            pending_path.replace(target)
+        finally:
+            pending_path.unlink(missing_ok=True)
 
     def load(self) -> None:
         """Load from JSON."""
         if not self.path.exists():
             return
 
-        with open(self.path, "r") as f:
+        with self.path.open(encoding="utf-8") as f:
             data = json.load(f)
 
         for prog_dict in data.get("programs", []):

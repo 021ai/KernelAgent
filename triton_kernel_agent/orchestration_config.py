@@ -26,18 +26,12 @@ from typing import Any
 
 import yaml
 
+from .platform.mp_context import DEFAULT_MP_METHOD_BY_PLATFORM, start_method_error
+
 SCHEMA_VERSION = "orchestration_cfg_v1"
 
-#: Methods accepted by ``mp.get_context`` (mirrors platform/mp_context).
-_ALLOWED_MP_METHODS = frozenset({"default", "spawn", "spawnserver", "fork"})
-#: Platforms registered in platform_config.PLATFORMS (cuda/musa/xpu).
-_REGISTERED_PLATFORMS = frozenset({"cuda", "musa", "xpu"})
+_REGISTERED_PLATFORMS = frozenset(DEFAULT_MP_METHOD_BY_PLATFORM)
 
-_DEFAULT_MP_METHOD_BY_PLATFORM: dict[str, str] = {
-    "cuda": "default",
-    "musa": "spawn",
-    "xpu": "spawn",
-}
 _DEFAULT_FALLBACK_POLICY: dict[str, Any] = {
     "on_worker_fail": "isolated_retry",
     "max_retries": 1,
@@ -64,7 +58,7 @@ class OrchestrationConfig:
         default_factory=lambda: dict(_DEFAULT_FALLBACK_POLICY)
     )
     mp_method_by_platform: dict[str, str] = field(
-        default_factory=lambda: dict(_DEFAULT_MP_METHOD_BY_PLATFORM)
+        default_factory=lambda: dict(DEFAULT_MP_METHOD_BY_PLATFORM)
     )
     repair_budget: dict[str, str] = field(
         default_factory=lambda: dict(_DEFAULT_REPAIR_BUDGET)
@@ -100,11 +94,9 @@ def validate_orchestration_config(cfg: OrchestrationConfig) -> list[str]:
     for plat, method in cfg.mp_method_by_platform.items():
         if plat not in _REGISTERED_PLATFORMS:
             errors.append(f"mp_method_by_platform key {plat!r} not a registered platform")
-        if method not in _ALLOWED_MP_METHODS:
-            errors.append(
-                f"mp_method_by_platform[{plat!r}]={method!r} not in "
-                f"{sorted(_ALLOWED_MP_METHODS)}"
-            )
+        error = start_method_error(plat, method)
+        if error:
+            errors.append(f"mp_method_by_platform[{plat!r}]: {error}")
     return errors
 
 
@@ -152,10 +144,10 @@ def freeze_orchestration_config(cfg: OrchestrationConfig, out_path: Path) -> Pat
     """
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    payload = yaml.safe_dump(asdict(cfg), sort_keys=True, allow_unicode=True)
-    out_path.write_text(payload, encoding="utf-8")
-    digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()
+    payload = yaml.safe_dump(asdict(cfg), sort_keys=True, allow_unicode=True).encode("utf-8")
+    out_path.write_bytes(payload)
+    digest = hashlib.sha256(payload).hexdigest()
     out_path.with_suffix(out_path.suffix + ".sha256").write_text(
-        f"{digest}  {out_path.name}\n", encoding="utf-8"
+        f"{digest}  {out_path.name}\n", encoding="utf-8", newline="\n"
     )
     return out_path

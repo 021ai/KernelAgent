@@ -47,7 +47,7 @@ from .platform_config import get_platform
 from .verification_policy import VERIFY_DIRECTIONS, resolve_verify_direction
 
 SCHEMA_VERSION = "task_contract_v1"
-SCHEMA_PATH = Path(__file__).resolve().parent.parent / "governance" / "task_contract.schema.json"
+SCHEMA_PATH = Path(__file__).resolve().parent / "resources" / "task_contract.schema.json"
 
 # Digest convention shared with signature.py / case_suite.py: 24 hex chars.
 _DIGEST_LEN = 24

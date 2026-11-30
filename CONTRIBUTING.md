@@ -21,7 +21,7 @@ for end‑to‑end runs; basic tests do not require them.
 1) Clone and install (choose one):
 
 ```bash
-git clone <repository-url>
+git clone https://github.com/Nanhu-KernelAgent-Platform/KernelAgent.git ZJlabAgent
 cd ZJlabAgent
 
 # Using pip
@@ -103,16 +103,12 @@ When reporting a bug, please include:
 
 ## Security
 If you believe you’ve found a security vulnerability, do not open a public issue.
-Please follow the process described in Meta’s [bug bounty program](https://bugbounty.meta.com/).
-
-## Contributor License Agreement (CLA)
-Some contributions may require signing a CLA before they can be merged. If
-prompted by the bot during your PR, please complete the form here:
-https://code.facebook.com/cla
+Use the fork repository’s private vulnerability reporting channel or contact its maintainers privately.
 
 ## License
 By contributing to ZJlabAgent, you agree that your contributions will be
 licensed under the `LICENSE` file in the root of this repository.
+Keep existing upstream copyright and attribution notices when editing inherited files.
 
 ## Notes for Kernel/Template Contributions
 - Changes to Jinja2 templates in `triton_kernel_agent/templates/` should be validated with an

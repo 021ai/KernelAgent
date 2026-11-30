@@ -123,6 +123,8 @@ worker_*/
 /runtime_store/
 /examples/results/
 /examples/optimize_*/results/
+/governance/smoke_reports/
+/e2e_results/
 
 # Local backups and one-off presentation tooling
 /kernelagent_bridge.py

@@ -1,4 +1,4 @@
-# Copyright (c) The KernelAgent Authors.
+# Copyright (c) The ZJlabAgent Authors.
 # Licensed under the Apache License, Version 2.0
 
 """Kernel code-generation backend definitions and multi-file payload helpers."""

@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "task_contract_v1",
-  "title": "KernelAgent Task Contract",
+  "title": "ZJlabAgent Task Contract",
   "description": "Explicit, serializable, versioned task contract artifact (module M1.1). Assembles operator signature + direction contract + case suite + platform-independent tolerance. Platform differences live only in the adaptation layer; this artifact is platform-free.",
   "type": "object",
   "required": [

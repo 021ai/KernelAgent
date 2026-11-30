@@ -1,7 +1,7 @@
 # Default configuration for AutoKernelRouter.
 # Pass via: python -m Fuser.auto_agent --problem <path> --config Fuser/config/autoagent_default.yml
 
-# KernelAgent settings
+# ZJlabAgent settings
 ka_model: null           # null => pull from .env
 ka_num_workers: 4
 ka_max_rounds: 10

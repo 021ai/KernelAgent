@@ -32,9 +32,9 @@ dependencies = [
 ]
 
 [project.urls]
-Repository = "https://github.com/kernelagent/KernelAgent"
-Documentation = "https://github.com/kernelagent/KernelAgent/tree/main/oink"
-Issues = "https://github.com/kernelagent/KernelAgent/issues"
+Repository = "https://github.com/Nanhu-KernelAgent-Platform/KernelAgent"
+Documentation = "https://github.com/Nanhu-KernelAgent-Platform/KernelAgent/tree/main/oink"
+Issues = "https://github.com/Nanhu-KernelAgent-Platform/KernelAgent/issues"
 
 [project.optional-dependencies]
 # Optional extras for running the in-repo benchmark suite (not needed for vLLM integration).

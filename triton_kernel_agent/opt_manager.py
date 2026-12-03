@@ -989,7 +989,13 @@ class OptimizationManager:
                         **attach_to_environment(build_task_contract(
                             getattr(self, "_active_problem_description", "") or "",
                             getattr(self, "_active_reference_source", None),
-                            direction=self._active_experience_direction,
+                            # ``_record_experiences`` is also reachable without
+                            # a preceding ``run_optimization`` (resumed and
+                            # record-only paths), so never assume the attribute
+                            # exists; "unknown" resolves to the legacy contract.
+                            direction=getattr(
+                                self, "_active_experience_direction", "unknown"
+                            ),
                         )),
                         "model": result.get("openai_model", self.openai_model),
                         "gpu_architecture": result.get("architecture") or "",

@@ -112,9 +112,17 @@ def build_probe_harness(entry: HWKBEntry) -> ProbeHarness:
         )
     base_lines = []
     for line in match.group(1).splitlines():
-        stripped = line.strip()
-        if stripped.startswith("#"):
-            base_lines.append(stripped[1:].lstrip())
+        content = line.strip()
+        if not content.startswith("#"):
+            continue
+        # Drop the comment marker plus at most one separating space so the
+        # original relative indentation of the OFF baseline survives; a
+        # blanket lstrip() would flatten every function body and make the
+        # baseline uncompilable.
+        body = content[1:]
+        if body.startswith(" "):
+            body = body[1:]
+        base_lines.append(body)
     kernel_b = "\n".join(base_lines).strip()
     if not kernel_b:
         raise ProbeBlocked(

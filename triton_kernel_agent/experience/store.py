@@ -302,18 +302,28 @@ class SQLiteExperienceStore:
                 "text": record.lesson.strip(), "claim_type": "unclassified",
                 "predicate": "unknown", "conditions": {},
             })
+        # A claim may only cite a measurement that was actually written.  The
+        # aggregate suite score is optional: when the run produced per-case
+        # timings only (``record.case_measurements`` without a finite
+        # baseline/kernel pair) there is no ``aggregate-unspecified`` row, and
+        # citing it made ``record_claims`` raise
+        # "claim evidence must cite an existing measurement".  Fall back to a
+        # real per-case key, and to ``None`` when nothing was measured.
+        measured_keys = [item["case_key"] for item in measurements]
+        default_case_key = (
+            "aggregate-unspecified" if "aggregate-unspecified" in measured_keys
+            else (measured_keys[0] if measured_keys else None)
+        )
         for claim in claims:
             if claim["claim_type"] == "unclassified":
-                citations = [{"attempt_id": record.id,
-                              "case_key": "aggregate-unspecified" if measurements else None}]
+                citations = [{"attempt_id": record.id, "case_key": default_case_key}]
             elif claim["claim_type"] == "correctness_constraint" and results:
                 citations = [{"attempt_id": record.id, "case_key": key} for key in results]
             elif record.case_measurements:
                 citations = [{"attempt_id": record.id, "case_key": row["case_key"]}
                              for row in record.case_measurements]
             else:
-                citations = [{"attempt_id": record.id,
-                              "case_key": "aggregate-unspecified" if measurements else None}]
+                citations = [{"attempt_id": record.id, "case_key": default_case_key}]
             claim.update(
                 scope=record.scope,
                 applicable_directions=[record.direction] if record.direction != "unknown" else [],

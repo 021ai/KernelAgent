@@ -1046,10 +1046,34 @@ class OptimizationOrchestrator:
         self.logger.info(f"[{round_num}] Generating optimized kernel...")
         try:
             messages = [{"role": "user", "content": opt_prompt}]
+            # Use the worker's resolved output cap instead of a hardcoded
+            # 24576.  Reasoning models (DeepSeek-V4.1-Flash) spend most of the
+            # completion budget on ``reasoning_tokens`` *before* emitting any
+            # content, so a cap that is too small yields an empty ``content``
+            # with ``finish_reason='stop'`` -- the request "succeeds" but there
+            # is no kernel to extract.  Measured on MUSA: the matmul prompt
+            # burned 21600 reasoning tokens, leaving <3000 for content, so the
+            # 24576 cap truncated the answer to nothing while the reduction
+            # prompt finished in 92s.  ``output_cap`` is what the truncation
+            # detector already uses, so both now agree.
+            max_tokens = getattr(self.verification_worker, "output_cap", 24576)
             response_text = self.verification_worker._call_llm(
                 messages,
-                max_tokens=24576,
+                max_tokens=max_tokens,
             )
+
+            # An empty reply is a budget/transport failure, not a bad kernel.
+            # Retry once before giving up: the reasoning length varies run to
+            # run, so the same prompt can succeed on a second attempt.
+            if not response_text or not response_text.strip():
+                self.logger.warning(
+                    f"[{round_num}] Empty LLM reply (max_tokens={max_tokens}); "
+                    "retrying once"
+                )
+                response_text = self.verification_worker._call_llm(
+                    messages,
+                    max_tokens=max_tokens,
+                )
 
             # Save response
             response_file = self.artifact_dir / f"round{round_num:03d}_opt_reply.txt"

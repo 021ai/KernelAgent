@@ -165,3 +165,23 @@ class TestInjectedFakeEntriesAllBlocked:
         harness = build_probe_harness(_entry("h"))
         assert harness.kernel_b == "y = x + 1"
         assert "base" in harness.kernel_a  # A keeps the example as-is
+
+    def test_base_block_preserves_relative_indentation(self):
+        # Regression: an OFF baseline is real Python, so function bodies must
+        # keep their indentation.  A blanket lstrip() used to flatten them
+        # into an IndentationError at probe time.
+        example = (
+            "def run():\n"
+            "    return _half()\n"
+            "\n"
+            "# base:\n"
+            "# def run():\n"
+            "#     return _full()\n"
+            "#\n"
+            "# def ref():\n"
+            "#     return 0\n"
+        )
+        harness = build_probe_harness(_entry("indent", example=example))
+        assert "def run():\n    return _full()\n" in harness.kernel_b
+        assert "def ref():\n    return 0" in harness.kernel_b
+        compile(harness.kernel_b, "<base>", "exec")

@@ -94,8 +94,20 @@ WITH cases AS (
     FROM experiment_attempts a
     JOIN experiment_runs r ON r.id = a.run_id
     JOIN experiment_workloads w ON w.id = r.workload_id
-    LEFT JOIN experiment_measurements m ON m.attempt_id = a.id
-        AND m.case_key = 'aggregate-unspecified'
+    -- The aggregate suite score is written under ``aggregate-unspecified`` by
+    -- ``_record_observation`` but older/imported rows use ``default``.  Both
+    -- name the same single aggregate point, so the view must accept either and
+    -- prefer the canonical key instead of silently projecting NULL timings.
+    LEFT JOIN (
+        SELECT attempt_id, baseline_ms, kernel_ms,
+            ROW_NUMBER() OVER (
+                PARTITION BY attempt_id
+                ORDER BY CASE case_key
+                    WHEN 'aggregate-unspecified' THEN 0 ELSE 1 END
+            ) AS aggregate_rank
+        FROM experiment_measurements
+        WHERE case_key IN ('aggregate-unspecified', 'default')
+    ) m ON m.attempt_id = a.id AND m.aggregate_rank = 1
 )
 SELECT * FROM cases WHERE position = 1;
 """
@@ -216,6 +228,24 @@ class SQLiteExperienceStore:
         return self._record_observation(record, session_id=session_id,
                                         test_suite_hash=test_suite_hash, provenance="agent")
 
+    def add_online_with_id(
+        self, record: ExperienceRecord, *, session_id: str,
+        test_suite_hash: str = "",
+    ) -> tuple[str, str]:
+        """Record an online attempt and return ``(run_id, attempt_id)``.
+
+        ``add_online`` keeps returning only the run id because existing callers
+        depend on that.  Lineage, however, needs the *attempt* id: the ledger
+        stores it as ``f"{run_id}:{local_id}"`` (see
+        ``experiment_db.record_bundle``), and ``certify._delivery_evidence()``
+        form (a) looks for a later attempt whose ``parent_ref`` equals it.
+        """
+        run_id = self._record_observation(
+            record, session_id=session_id,
+            test_suite_hash=test_suite_hash, provenance="agent",
+        )
+        return run_id, f"{run_id}:{record.id}"
+
     def _record_observation(
         self, record: ExperienceRecord, *, session_id: str,
         provenance: str, test_suite_hash: str = "",
@@ -297,7 +327,14 @@ class SQLiteExperienceStore:
             measurements.append({**point, "verified": record.verified and checked,
                 "benchmark": {**point.get("benchmark", {}), "hardware": record.hardware,
                               "direction": record.direction}})
-        if record.lesson.strip():
+        if record.lesson.strip() and record.lesson.strip() not in {
+            claim["text"] for claim in claims
+        }:
+            # The lesson is kept as a raw, unclassified proposition so that a
+            # model statement without a declared predicate is still auditable.
+            # When the lesson was derived from the claims themselves (empty
+            # reflection), re-adding it would duplicate a classified claim as
+            # ``unclassified`` and drag the evidence back to ``inconclusive``.
             claims.append({
                 "text": record.lesson.strip(), "claim_type": "unclassified",
                 "predicate": "unknown", "conditions": {},
@@ -334,6 +371,9 @@ class SQLiteExperienceStore:
                 "semantic_type": record.signature.semantic_type,
                 "platform": record.platform,
                 "kernel_backend": record.kernel_backend,
+                # The reference text is what the kernel was translated from;
+                # without it the SFT translation class has no ``input``.
+                "reference_source": record.reference_source,
                 "contract": {
                     # Workload identity must not change with prose or test-suite
                     # wording; those belong to the run, not independent evidence.
@@ -345,6 +385,17 @@ class SQLiteExperienceStore:
                     "graph_version": record.signature.graph_version,
                     "graph_digest": record.signature.graph_digest,
                     "interface": record.signature.interface,
+                    # Gate-2 certification, the birth cell and the leakage check
+                    # all read ``contract.operator_signature.digest``.  Without
+                    # it they silently degrade to an empty digest, which makes
+                    # every operator look identical.  The value is the same
+                    # digest ``build_operator_signature`` already computed, so
+                    # this adds no new identity, only a stable place to read it.
+                    "operator_signature": {
+                        "version": "operator_signature_v1",
+                        "digest": record.signature.digest,
+                        "source": "experience_signature",
+                    },
                 },
             },
             "run": {
@@ -809,7 +860,9 @@ class SQLiteExperienceStore:
                      AND a.verified = 1 AND m.verified = 1
                      -- Outcome describes a parent comparison, not code eligibility.
                      -- A verified, measured regression can still be a useful trial.
-                     AND m.case_key = 'aggregate-unspecified'
+                     -- ``default`` is the legacy spelling of the same aggregate
+                     -- point, so both keys must be accepted here.
+                     AND m.case_key IN ('aggregate-unspecified', 'default')
                      AND m.kernel_ms > 0 AND a.kernel_code != ''
                      AND NOT EXISTS (
                        SELECT 1 FROM experience_quarantine q

@@ -37,6 +37,89 @@ TEMPLATE_SECTIONS = (
 # symbols, in-repo GPU probe pointers.
 SOURCE_CLASSES = ("official_doc", "public_api", "repo_probe")
 
+# Gate 1 (验真) reads this table.  It used to exist only as a dataclass, so the
+# first gate never ran against the main store: ``certify_samples()`` had no
+# certified entry to chain from.  Columns mirror ``HWKBEntry`` one-to-one.
+ENTRIES_DDL = """
+CREATE TABLE IF NOT EXISTS hw_kb_entries (
+    entry_id TEXT PRIMARY KEY,
+    mechanism TEXT NOT NULL,
+    applicability_json TEXT NOT NULL DEFAULT '{}',
+    trigger_symptoms TEXT NOT NULL DEFAULT '',
+    minimal_runnable_example TEXT NOT NULL DEFAULT '',
+    known_limitations TEXT NOT NULL DEFAULT '',
+    target_platform TEXT NOT NULL,
+    sources_json TEXT NOT NULL DEFAULT '[]',
+    certification_state TEXT NOT NULL DEFAULT 'candidate',
+    probe_evidence TEXT NOT NULL DEFAULT '',
+    missing_sections_json TEXT NOT NULL DEFAULT '[]',
+    mechanism_dedup_key TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_hw_kb_entry_state
+ON hw_kb_entries(certification_state, target_platform);
+"""
+
+
+def initialize(connection: Any) -> None:
+    """Create the gate-1 table; safe to call on every connection."""
+    connection.executescript(ENTRIES_DDL)
+
+
+def record_entry(connection: Any, entry: "HWKBEntry", *, created_at: str = "") -> str:
+    """Upsert one entry so gate 1 can read it back from the main store."""
+    connection.execute(
+        """INSERT INTO hw_kb_entries (
+            entry_id, mechanism, applicability_json, trigger_symptoms,
+            minimal_runnable_example, known_limitations, target_platform,
+            sources_json, certification_state, probe_evidence,
+            missing_sections_json, mechanism_dedup_key, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(entry_id) DO UPDATE SET
+            mechanism=excluded.mechanism,
+            applicability_json=excluded.applicability_json,
+            trigger_symptoms=excluded.trigger_symptoms,
+            minimal_runnable_example=excluded.minimal_runnable_example,
+            known_limitations=excluded.known_limitations,
+            target_platform=excluded.target_platform,
+            sources_json=excluded.sources_json,
+            certification_state=excluded.certification_state,
+            probe_evidence=excluded.probe_evidence,
+            missing_sections_json=excluded.missing_sections_json,
+            mechanism_dedup_key=excluded.mechanism_dedup_key""",
+        (
+            entry.entry_id, entry.mechanism,
+            json.dumps(entry.applicability, sort_keys=True, default=str),
+            entry.trigger_symptoms, entry.minimal_runnable_example,
+            entry.known_limitations, entry.target_platform,
+            json.dumps([dict(s) for s in entry.sources], sort_keys=True),
+            entry.certification_state, entry.probe_evidence,
+            json.dumps(list(entry.missing_sections)),
+            entry.mechanism_dedup_key(), created_at,
+        ),
+    )
+    return entry.entry_id
+
+
+def certified_entry_ids(connection: Any, *, platform: str = "") -> set[str]:
+    """Entry ids that passed gate 1 (``certification_state='certified'``)."""
+    if not _table_exists(connection, "hw_kb_entries"):
+        return set()
+    query = ("SELECT entry_id FROM hw_kb_entries "
+             "WHERE certification_state = 'certified'")
+    params: list[Any] = []
+    if platform:
+        query += " AND target_platform = ?"
+        params.append(platform)
+    return {row[0] for row in connection.execute(query, params).fetchall()}
+
+
+def _table_exists(connection: Any, name: str) -> bool:
+    row = connection.execute(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name=?", (name,)
+    ).fetchone()
+    return row is not None
+
 
 def _normalize(text: str) -> str:
     return re.sub(r"\s+", " ", text.strip().lower())

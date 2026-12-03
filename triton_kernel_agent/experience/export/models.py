@@ -11,12 +11,15 @@ REASON_VERIFIED_MISSING = "verified_missing"
 REASON_GAIN_NOT_ROBUST = "gain_not_robust"
 REASON_MERE_RETRIEVAL = "mere_retrieval"
 REASON_NO_DELIVERY = "no_delivery"
+# Gate 1 (验真) did not certify the mechanism knowledge this attempt relies on.
+REASON_ENTRY_NOT_CERTIFIED = "entry_not_certified"
 
 REJECTION_REASONS = (
     REASON_VERIFIED_MISSING,
     REASON_GAIN_NOT_ROBUST,
     REASON_MERE_RETRIEVAL,
     REASON_NO_DELIVERY,
+    REASON_ENTRY_NOT_CERTIFIED,
 )
 
 
@@ -52,6 +55,10 @@ class CertifiedSample:
     kernel_code: str
     decision_snapshot: dict[str, Any] = field(default_factory=dict)
     delivery_evidence: str = ""  # which delivery form fired
+    # The PyTorch reference the kernel was translated from.  It is the
+    # ``input`` side of an SFT translation sample; without it that class has
+    # nothing to condition on.
+    reference_source: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -62,6 +69,7 @@ class CertifiedSample:
             "kernel_code": self.kernel_code,
             "decision_snapshot": self.decision_snapshot,
             "delivery_evidence": self.delivery_evidence,
+            "reference_source": self.reference_source,
         }
 
 

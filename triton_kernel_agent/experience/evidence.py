@@ -61,6 +61,15 @@ def _gain(before: float | None, after: float | None) -> float | None:
     return (before - after) / before * 100 if before and after else None
 
 
+def _speedup(before: float | None, after: float | None) -> float | None:
+    """Parent/candidate ratio, only when both sides are usable timings."""
+    if not all(isinstance(value, (int, float)) and not isinstance(value, bool)
+               and math.isfinite(value) and value > 0
+               for value in (before, after)):
+        return None
+    return before / after
+
+
 def observe_attempt(record: ExperienceRecord) -> dict[str, Any]:
     """Keep parent comparison, incumbent comparison, and selection separate."""
     parent = _measured(record.baseline_time_ms, record.baseline_samples_ms)
@@ -84,6 +93,10 @@ def observe_attempt(record: ExperienceRecord) -> dict[str, Any]:
         "parent_ms": parent,
         "candidate_ms": candidate if record.verified else None,
         "parent_gain_pct": _gain(parent, candidate) if record.verified else None,
+        # ``speedup`` is the ratio form of the same evidence.  The SFT
+        # improvement renderer reads it directly and drops the sample when it
+        # is missing, so it must be derived here rather than left to callers.
+        "speedup": _speedup(parent, candidate) if record.verified else None,
         "incumbent_ms": incumbent,
         "incumbent_gain_pct": _gain(incumbent, candidate) if record.verified else None,
         "selected_by_worker": record.selected_by_worker,
@@ -103,6 +116,10 @@ def observe_attempt(record: ExperienceRecord) -> dict[str, Any]:
             "policy_adoption": record.comparison.get("adopt"),
             "policy_reason": record.comparison.get("reason"),
             "measurement_schedule": record.comparison.get("measurement_schedule", [])}
+    if record.coverage_gate:
+        # A vetoed adoption is recorded next to the measurement, never on top
+        # of it: ``noise_aware_comparison`` must keep the real conclusion.
+        result["coverage_gate"] = dict(record.coverage_gate)
     return result
 
 

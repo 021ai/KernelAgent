@@ -150,7 +150,12 @@ def test_case_correctness_and_timings_are_separate_immutable_evidence(tmp_path):
         attempt = run_report(connection, run_id)["attempts"][0]
     assert len(attempt["case_results"]) == 3
     assert len(attempt["measurements"]) == 4  # Three cases plus separately labelled suite score.
-    assert len(attempt["claims"]) == 4  # Three typed citations plus inconclusive raw text.
+    # Three typed citations, one per case.  The raw lesson text used to be
+    # re-added as an extra ``unclassified`` claim, which duplicated the typed
+    # proposition and dragged every evidence row back to ``inconclusive``
+    # (A10).  The lesson is now only stored as a claim when it says something
+    # the typed claims do not already say.
+    assert len(attempt["claims"]) == 3
     assert all(row["relation"] == "supports" for row in attempt["claims"] if row["claim_type"] == "performance_warning")
     bad_results = [dict(row) for row in results]
     bad_results[-1]["status"] = "missing"

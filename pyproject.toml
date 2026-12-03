@@ -49,6 +49,8 @@ kernel-agent = "scripts.triton_ui:main"
 list-models = "scripts.list_models:main"
 optimization-ui = "scripts.optimization_ui:main"
 pipeline-ui = "scripts.pipeline_ui:main"
+# A13: the only production path from the experience store to training data.
+kernelagent-export = "scripts.e2e.export_training_data:main"
 
 [project.urls]
 "Homepage" = "https://github.com/pytorch-labs/KernelAgent"

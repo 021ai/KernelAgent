@@ -148,11 +148,29 @@ def _env_snapshot(platform: str) -> dict[str, Any]:
     return snapshot
 
 
+def _default_db_path() -> Path:
+    """The main experience store, so gate 1 and the ledger share one file.
+
+    The probe used to be pointed at a throwaway ``hw_kb_probe_events.db``,
+    which meant ``certify_samples()`` could never see a certified entry.
+    """
+    import os
+
+    return Path(
+        os.getenv(
+            "KERNEL_AGENT_EXPERIENCE_DB",
+            str(Path.cwd() / ".kernelagent" / "experiences.sqlite3"),
+        )
+    )
+
+
 def _record_probe_event(
-    db_path: Path, report: ProbeReport, *, created_at: str
+    db_path: Path, report: ProbeReport, *, created_at: str,
+    entry: "HWKBEntry | None" = None,
 ) -> str:
     """Persist the probe evidence pointer; returns the event id."""
     event_id = f"probe-{report.entry_id}-{report.platform}-{created_at}"
+    db_path.parent.mkdir(parents=True, exist_ok=True)
     connection = sqlite3.connect(str(db_path))
     try:
         connection.executescript(PROBE_EVENTS_DDL)
@@ -170,10 +188,43 @@ def _record_probe_event(
                 report.artifacts_dir, report.error, created_at,
             ),
         )
+        if entry is not None:
+            _advance_certification(connection, entry, report, event_id,
+                                   created_at=created_at)
         connection.commit()
     finally:
         connection.close()
     return event_id
+
+
+def _advance_certification(
+    connection: sqlite3.Connection, entry: HWKBEntry, report: ProbeReport,
+    event_id: str, *, created_at: str,
+) -> None:
+    """Write the entry and its post-probe state into ``hw_kb_entries``.
+
+    Gate 1 is a *state*, not a flag on the report: ``certify_samples()``
+    reads ``certification_state='certified'`` back from the store, so the
+    probe has to land the transition.  A correct-but-not-faster mechanism
+    stays ``probed`` (measured, not adopted); a failed probe is
+    ``quarantined``.
+    """
+    from dataclasses import replace
+
+    from .entry import initialize as initialize_entries, record_entry
+
+    initialize_entries(connection)
+    if report.adopt:
+        state = "certified"
+    elif report.correctness_a and report.correctness_b:
+        state = "probed"
+    else:
+        state = "quarantined"
+    record_entry(
+        connection,
+        replace(entry, certification_state=state, probe_evidence=event_id),
+        created_at=created_at,
+    )
 
 
 def run_probe(
@@ -195,6 +246,10 @@ def run_probe(
     "error": str}``.  With ``runner=None`` the probe refuses to fabricate
     measurements and reports an error (a no-measurement probe is never a
     certification basis).
+
+    ``db_path`` defaults to the main experience store so that gate 1 and the
+    ledger share one database; pass an explicit path to keep a probe
+    hermetic (tests, throwaway e2e runs).
     """
     platform = getattr(
         platform_config, "platform_id", None
@@ -209,6 +264,7 @@ def run_probe(
 
     created = created_at or datetime.now(timezone.utc).isoformat()
     artifacts = str(out_dir) if out_dir is not None else ""
+    target_db = Path(db_path) if db_path is not None else _default_db_path()
 
     try:
         harness = build_probe_harness(entry)
@@ -220,8 +276,7 @@ def run_probe(
             env_snapshot=_env_snapshot(platform),
             artifacts_dir=artifacts, error=str(exc),
         )
-        if db_path is not None:
-            _record_probe_event(Path(db_path), report, created_at=created)
+        _record_probe_event(target_db, report, created_at=created, entry=entry)
         return report
 
     if runner is None:
@@ -233,8 +288,7 @@ def run_probe(
             artifacts_dir=artifacts,
             error="no runner injected; refusing to fabricate measurements",
         )
-        if db_path is not None:
-            _record_probe_event(Path(db_path), report, created_at=created)
+        _record_probe_event(target_db, report, created_at=created, entry=entry)
         return report
 
     outcome = runner(harness, platform)
@@ -251,6 +305,5 @@ def run_probe(
         env_snapshot=_env_snapshot(platform),
         artifacts_dir=artifacts, error=error,
     )
-    if db_path is not None:
-        _record_probe_event(Path(db_path), report, created_at=created)
+    _record_probe_event(target_db, report, created_at=created, entry=entry)
     return report

@@ -210,10 +210,34 @@ def _make_runner(workdir: Path, script: Path, repeat: int):
     return runner
 
 
+def _certified_entries(db_path: Path) -> list[tuple[str, str]]:
+    """Read gate-1 states back from the store the probe wrote into."""
+    import sqlite3
+
+    if not db_path.exists():
+        return []
+    connection = sqlite3.connect(str(db_path))
+    try:
+        rows = connection.execute(
+            "SELECT entry_id, certification_state FROM hw_kb_entries "
+            "ORDER BY entry_id"
+        ).fetchall()
+    except sqlite3.OperationalError:
+        return []
+    finally:
+        connection.close()
+    return [(str(r[0]), str(r[1])) for r in rows]
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="E1-7 hw_kb probe on real MUSA")
     ap.add_argument("--out-dir", required=True)
     ap.add_argument("--repeat", type=int, default=20)
+    ap.add_argument(
+        "--db-path", default="",
+        help="experience store to write gate-1 evidence into "
+             "(default: ./.kernelagent/experiences.sqlite3)",
+    )
     args = ap.parse_args()
 
     out = Path(args.out_dir).resolve()
@@ -222,7 +246,13 @@ def main() -> int:
     workdir.mkdir(parents=True, exist_ok=True)
     script = workdir / "measure_source.py"
     script.write_text(MEASURE_SCRIPT, encoding="utf-8")
-    db_path = out / "hw_kb_probe_events.db"
+    # Gate 1 must land in the main experience store, otherwise
+    # ``certify_samples()`` can never see a certified entry.  ``--db-path``
+    # keeps a throwaway run hermetic when that is what is wanted.
+    db_path = (
+        Path(args.db_path).resolve() if args.db_path
+        else Path.cwd() / ".kernelagent" / "experiences.sqlite3"
+    )
 
     runner = _make_runner(workdir, script, args.repeat)
     created = datetime.now(timezone.utc).isoformat(timespec="seconds")
@@ -294,6 +324,17 @@ def main() -> int:
     lines += ["", "## env_snapshot", ""]
     for r in results:
         lines.append(f"- **{r['entry_id']}**: `{json.dumps(r['env_snapshot'], sort_keys=True)}`")
+    # Gate 1 acceptance: the certified entries must be readable from the store
+    # that ``certify_samples()`` opens, not from a throwaway probe database.
+    certified = _certified_entries(db_path)
+    lines += ["", "## gate-1 认证状态（主库）", ""]
+    if certified:
+        lines += [f"- `{entry_id}` → {state}" for entry_id, state in certified]
+    else:
+        lines.append("- （空）")
+    if len([1 for _, state in certified if state == "certified"]) < 1:
+        failures.append("gate-1: no certified entry landed in the main store")
+        passed = False
     if failures:
         lines += ["", "## 断言失败", ""] + [f"- {f}" for f in failures]
     (out / "probe_report.md").write_text("\n".join(lines) + "\n", encoding="utf-8")

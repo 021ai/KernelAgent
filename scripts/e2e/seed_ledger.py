@@ -76,13 +76,17 @@ def build_seed_ledger(db_path: Path) -> dict[str, object]:
     # --- workloads + runs -------------------------------------------------
     for wid, (family, platform, digest) in WORKLOADS.items():
         conn.execute(
-            "INSERT INTO experiment_workloads VALUES (?, ?, ?, 'triton', ?, '2026-01-01')",
+            "INSERT INTO experiment_workloads (id, semantic_type, platform,"
+            " kernel_backend, contract_json, created_at)"
+            " VALUES (?, ?, ?, 'triton', ?, '2026-01-01')",
             (wid, family, platform, _contract_json(digest)),
         )
     # leak workload (train sample sharing the holdout digest)
     lw_id, lw_family, lw_platform, lw_digest = LEAK_WORKLOAD
     conn.execute(
-        "INSERT INTO experiment_workloads VALUES (?, ?, ?, 'triton', ?, '2026-01-01')",
+        "INSERT INTO experiment_workloads (id, semantic_type, platform,"
+        " kernel_backend, contract_json, created_at)"
+        " VALUES (?, ?, ?, 'triton', ?, '2026-01-01')",
         (lw_id, lw_family, lw_platform, _contract_json(lw_digest)),
     )
 

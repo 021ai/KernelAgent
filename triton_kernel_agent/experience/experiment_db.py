@@ -21,7 +21,11 @@ CREATE TABLE IF NOT EXISTS experiment_workloads (
     platform TEXT NOT NULL,
     kernel_backend TEXT NOT NULL,
     contract_json TEXT NOT NULL,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    -- The PyTorch reference the kernel was translated from.  Without it the
+    -- SFT translation class has no ``input`` side: the ledger only kept
+    -- ``reference_source_digest``, which cannot be rendered back to text.
+    reference_source TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_workload_domain
 ON experiment_workloads(platform, kernel_backend, semantic_type);
@@ -88,6 +92,34 @@ def initialize(connection: sqlite3.Connection) -> None:
     connection.executescript(CLAIM_SCHEMA)
     from .consolidation import SCHEMA as ALIAS_SCHEMA
     connection.executescript(ALIAS_SCHEMA)
+    # Gate 1 (验真) lives in the same database as the ledger: the probe writes
+    # ``hw_kb_probe_events`` and the entry's certification state here, and
+    # ``certify_samples()`` reads it back.  A separate probe database made the
+    # first gate unreachable from the export path.
+    from .hw_kb.entry import initialize as initialize_hw_kb_entries
+    from .hw_kb.probe import PROBE_EVENTS_DDL
+    initialize_hw_kb_entries(connection)
+    connection.executescript(PROBE_EVENTS_DDL)
+    _migrate(connection)
+
+
+def _migrate(connection: sqlite3.Connection) -> None:
+    """Add columns that ``CREATE TABLE IF NOT EXISTS`` cannot retrofit.
+
+    ``executescript(SCHEMA)`` is a no-op for a table that already exists, so a
+    store created before ``reference_source`` was introduced would keep the old
+    shape and every insert would fail.  The migration is additive and
+    idempotent, which keeps existing databases readable.
+    """
+    columns = {
+        row[1] for row in connection.execute(
+            "PRAGMA table_info(experiment_workloads)").fetchall()
+    }
+    if "reference_source" not in columns:
+        connection.execute(
+            "ALTER TABLE experiment_workloads "
+            "ADD COLUMN reference_source TEXT NOT NULL DEFAULT ''"
+        )
 
 
 def _json(value: Any) -> str:
@@ -116,8 +148,19 @@ def _required_text(data: dict[str, Any], key: str) -> str:
     return value.strip()
 
 
+def _identity_contract(contract: dict[str, Any]) -> dict[str, Any]:
+    """Contract fields that define workload identity.
+
+    ``operator_signature`` is a derived digest of the rest of the contract, so
+    including it would re-key every historical workload the moment the field
+    was introduced.  It is stored, but never part of the identity.
+    """
+    return {key: value for key, value in contract.items()
+            if key != "operator_signature"}
+
+
 def _workload_id(workload: dict[str, Any]) -> str:
-    contract = workload["contract"]
+    contract = _identity_contract(workload["contract"])
     if (contract.get("graph_version") and contract.get("graph_digest")
             and contract.get("interface")):
         # New workloads use their traced computation and runtime interface,
@@ -133,8 +176,9 @@ def _workload_id(workload: dict[str, Any]) -> str:
     else:
         identity = {
             key: workload[key]
-            for key in ("semantic_type", "platform", "kernel_backend", "contract")
+            for key in ("semantic_type", "platform", "kernel_backend")
         }
+        identity["contract"] = contract
     return hashlib.sha256(_json(identity).encode()).hexdigest()[:24]
 
 
@@ -174,13 +218,36 @@ def record_bundle(connection: sqlite3.Connection, bundle: dict[str, Any]) -> str
             "semantic_type": existing[0], "platform": existing[1],
             "kernel_backend": existing[2], "contract": prior_contract,
         }
-        if not (contract.get("graph_digest") and prior_contract.get("graph_digest") and
-                _workload_id(prior) == _workload_id(workload)):
+        # A workload recorded before ``operator_signature`` existed must not be
+        # rejected just because the new bundle carries the derived digest.
+        # Compare the serialized form: the stored contract came back from JSON
+        # (lists) while the incoming one still holds tuples.
+        same_identity = (_json(_identity_contract(prior_contract))
+                         == _json(_identity_contract(contract)))
+        graph_identity_matches = bool(
+            contract.get("graph_digest") and prior_contract.get("graph_digest")
+            and _workload_id(prior) == _workload_id(workload))
+        if not (same_identity or graph_identity_matches):
             raise ValueError(f"workload ID {workload_id!r} has a different contract")
     connection.execute(
-        """INSERT OR IGNORE INTO experiment_workloads VALUES (?, ?, ?, ?, ?, ?)""",
-        (workload_id, semantic_type, platform, backend, _json(contract), created_at),
+        """INSERT OR IGNORE INTO experiment_workloads (
+            id, semantic_type, platform, kernel_backend, contract_json,
+            created_at, reference_source
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)""",
+        (workload_id, semantic_type, platform, backend, _json(contract),
+         created_at, str(workload.get("reference_source") or "")),
     )
+    reference_source = str(workload.get("reference_source") or "")
+    if reference_source:
+        # ``INSERT OR IGNORE`` keeps the first row, so a workload first seen
+        # without a reference (record-only or resumed path) would stay empty
+        # forever.  Backfill only the empty case: the reference is a property
+        # of the workload, not of the run, and must not be rewritten.
+        connection.execute(
+            "UPDATE experiment_workloads SET reference_source = ? "
+            "WHERE id = ? AND reference_source = ''",
+            (reference_source, workload_id),
+        )
     connection.execute(
         """INSERT INTO experiment_runs (
             id, workload_id, model, hardware, environment_json,

@@ -52,9 +52,16 @@ class ExperienceRecord:
     case_results: tuple[dict[str, Any], ...] = ()
     case_measurements: tuple[dict[str, Any], ...] = ()
     comparison: dict[str, Any] = field(default_factory=dict)
+    # Coverage-gate verdict kept apart from ``comparison`` so that a vetoed
+    # adoption never overwrites the measured policy conclusion.
+    coverage_gate: dict[str, Any] = field(default_factory=dict)
     improvement_pct: float | None = None
     profiler_metrics: dict[str, Any] = field(default_factory=dict)
     environment: dict[str, Any] = field(default_factory=dict)
+    # The PyTorch reference this kernel was translated from.  Kept on the
+    # workload (not the run) because it is a property of the operator, and it
+    # is the ``input`` side of an SFT translation sample.
+    reference_source: str = ""
     source_hash: str = ""
     parent_ref: str = ""
     config_changes: dict[str, str] = field(default_factory=dict)

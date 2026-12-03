@@ -85,6 +85,17 @@ def _reference_source(text: str) -> str:
     return fenced.group(1) if fenced else source
 
 
+def reference_source_from_problem(problem_description: str) -> str:
+    """Return the PyTorch reference text a kernel was translated from.
+
+    The ledger used to keep only ``reference_source_digest``, which cannot be
+    rendered back into the ``input`` side of an SFT translation sample.  This
+    exposes the same extraction ``build_operator_signature`` already performs,
+    so the stored text and the identity digest always describe the same code.
+    """
+    return _reference_source(problem_description or "")
+
+
 def reference_source_from_test(test_code: str) -> str | None:
     """Extract the reference executed by a verified test, excluding test harness.
 

@@ -36,11 +36,21 @@ from utils.providers.base import BaseProvider
 
 
 def extract_triton_config(kernel_code: str) -> dict[str, Any]:
-    """
-    Extract Triton config from @triton.autotune decorator in kernel code.
+    """Extract the launch configuration a kernel actually runs with.
 
-    Parses: @triton.autotune(configs=[triton.Config({'BLOCK_M': 64}, num_warps=4, num_stages=2)])
-    Returns: {"num_warps": 4, "num_stages": 2, "BLOCK_M": 64, ...}
+    Two forms are supported, because generated kernels use both:
+
+    1. ``@triton.autotune(configs=[triton.Config({'BLOCK_M': 64}, num_warps=4)])``
+       — the block parameters plus the extra keyword (or positional) arguments
+       of the first config.
+    2. A plain launch site, ``kernel[grid](x, num_warps=8, num_stages=3)`` —
+       the keyword arguments passed at the call.
+
+    Form 2 is what keeps ``config_changes_json`` populated: most generated
+    kernels do not use the autotune decorator, so parsing only form 1 left the
+    ledger's config column empty for every attempt.
+
+    Returns ``{}`` when the kernel declares no configuration at all.
     """
     config: dict[str, Any] = {}
 
@@ -48,22 +58,31 @@ def extract_triton_config(kernel_code: str) -> dict[str, Any]:
     config_pattern = r"triton\.Config\s*\(\s*\{([^}]*)\}(?:\s*,\s*([^)]*))?\)"
     matches = re.findall(config_pattern, kernel_code)
 
-    if not matches:
-        return config
+    if matches:
+        # Take the first config (primary config)
+        block_params, extra_params = matches[0]
 
-    # Take the first config (primary config)
-    block_params, extra_params = matches[0]
-
-    # Parse block parameters: 'BLOCK_M': 64, 'BLOCK_N': 128
-    block_matches = re.findall(r"['\"](\w+)['\"]\s*:\s*(\d+)", block_params)
-    for name, value in block_matches:
-        config[name] = int(value)
-
-    # Parse extra parameters: num_warps=4, num_stages=2
-    if extra_params:
-        extra_matches = re.findall(r"(\w+)\s*=\s*(\d+)", extra_params)
-        for name, value in extra_matches:
+        # Parse block parameters: 'BLOCK_M': 64, 'BLOCK_N': 128
+        block_matches = re.findall(r"['\"](\w+)['\"]\s*:\s*(\d+)", block_params)
+        for name, value in block_matches:
             config[name] = int(value)
+
+        # Parse extra parameters: num_warps=4, num_stages=2
+        if extra_params:
+            extra_matches = re.findall(r"(\w+)\s*=\s*(\d+)", extra_params)
+            for name, value in extra_matches:
+                config[name] = int(value)
+            # Positional form: triton.Config({'BLOCK_M': 64}, 4, 2)
+            positional = re.findall(r"(?:^|,)\s*(\d+)\s*(?=,|$)", extra_params)
+            for name, value in zip(("num_warps", "num_stages"), positional):
+                config.setdefault(name, int(value))
+
+    # Launch-site keyword arguments.  ``setdefault`` keeps the autotune value
+    # when both forms are present: the decorator is what actually runs.
+    for name, value in re.findall(
+        r"\b(num_warps|num_stages|num_ctas|maxnreg)\s*=\s*(\d+)", kernel_code
+    ):
+        config.setdefault(name, int(value))
 
     return config
 
@@ -85,6 +104,7 @@ class OptimizationAttempt:
     case_results: list[dict[str, Any]] = field(default_factory=list)
     case_measurements: list[dict[str, Any]] = field(default_factory=list)
     comparison: dict[str, Any] = field(default_factory=dict)
+    coverage_gate: dict[str, Any] = field(default_factory=dict)
     evidence_baseline_ms: float | None = None
     improvement_pct: float = 0.0
     is_improvement: bool = False
@@ -551,6 +571,7 @@ class OptimizationOrchestrator:
             from triton_kernel_agent.case_suite import paired_cases
             current_attempt.case_measurements = paired_cases(parent_bench, bench_results)
             current_attempt.comparison = bench_results.get("comparison", {})
+            current_attempt.coverage_gate = bench_results.get("coverage_gate") or {}
             if (len(parent_samples) >= 3 and all(
                 isinstance(value, (int, float)) and not isinstance(value, bool)
                 and math.isfinite(value) and value > 0
@@ -605,8 +626,15 @@ class OptimizationOrchestrator:
             )
             current_attempt.time_after_ms = new_time
             current_attempt.improvement_pct = improvement_pct
-            current_attempt.is_improvement = bool(current_attempt.comparison.get("adopt")
-                                                  and new_time < best_runtime_time)
+            # Adoption needs both the measurement policy's verdict and the
+            # coverage gate's approval; the gate is recorded separately so the
+            # measured comparison stays intact for downstream certification.
+            coverage_gate = bench_results.get("coverage_gate") or {}
+            current_attempt.is_improvement = bool(
+                current_attempt.comparison.get("adopt")
+                and coverage_gate.get("passed", True)
+                and new_time < best_runtime_time
+            )
             current_attempt.passed_verification = True
             any_verified = True
             current_attempt.config_changes = config_changes
@@ -773,13 +801,28 @@ class OptimizationOrchestrator:
         from triton_kernel_agent.case_suite import measurement_is_covered, paired_cases
         cases = candidate_result.get("case_measurements", [])
         checked = getattr(getattr(self, "verification_worker", None), "last_case_results", [])
+        coverage_passed = True
+        coverage_reason = ""
         if (cases or checked) and (not measurement_is_covered(cases, checked)
                 or any(not row["benchmark"]["paired"] for row in paired_cases(parent_result, candidate_result))
                 or len(parent_result.get("case_measurements", [])) != len(cases)):
-            self.logger.warning("Rejecting suite score: correctness coverage or parent case pairing differs")
-            candidate_result = {**candidate_result, "time_ms": float("inf"), "samples_ms": []}
-            candidate_result["comparison"] = {**candidate_result.get("comparison", {}),
-                                              "adopt": False, "reason": "verification_coverage_mismatch"}
+            coverage_passed = False
+            coverage_reason = "verification_coverage_mismatch"
+            self.logger.warning(
+                "Coverage gate vetoed adoption: correctness coverage or parent "
+                "case pairing differs; the measured timings are kept as-is"
+            )
+        # The coverage gate decides whether the candidate may be *adopted*, not
+        # whether it was *measured*.  Overwriting ``time_ms`` with ``inf`` and
+        # clearing ``samples_ms`` used to erase a genuine ``status="faster"``
+        # comparison, which then starved the experience store, the SFT renderer
+        # and the gate-2 certification.  The veto now lives in its own field so
+        # that ``noise_aware_comparison`` keeps the real measurement policy
+        # conclusion (``certify._robust_gain`` reads it directly).
+        candidate_result["coverage_gate"] = {
+            "passed": coverage_passed,
+            "reason": coverage_reason,
+        }
         self.logger.info("Noise-aware comparison: %s", candidate_result.get("comparison"))
         return parent_result, candidate_result
 
@@ -1174,12 +1217,44 @@ class OptimizationOrchestrator:
             messages = [{"role": "user", "content": reflexion_prompt}]
             # Use provider directly with high_reasoning_effort=False
             # (worker._call_llm would force high_reasoning=True if worker was configured that way)
+            #
+            # The cap must match the worker's resolved output budget.  A
+            # reasoning model spends most of the completion on
+            # ``reasoning_tokens`` before emitting any content, so a hardcoded
+            # 2048 was consumed entirely by reasoning and the reply came back
+            # empty (``generation_status="failed"``, ``lessons=[]``,
+            # ``try_patterns=[]``).  ``output_cap`` is the same budget the
+            # truncation detector uses, so both now agree.
+            max_tokens = getattr(
+                getattr(self, "verification_worker", None), "output_cap", 24576
+            )
             response = self.provider.get_response(
                 self.model,
                 messages,
-                max_tokens=2048,
+                max_tokens=max_tokens,
             )
             response_text = response.content
+
+            # An empty reply is a budget/transport failure, not a bad attempt.
+            # Reasoning length varies run to run, so retry once before falling
+            # back to the deterministic reflexion.
+            if not response_text or not response_text.strip():
+                self.logger.warning(
+                    f"[{attempt.round_num}] Empty reflexion reply "
+                    f"(max_tokens={max_tokens}); retrying once"
+                )
+                response = self.provider.get_response(
+                    self.model,
+                    messages,
+                    max_tokens=max_tokens,
+                )
+                response_text = response.content
+            if not response_text or not response_text.strip():
+                self.logger.warning(
+                    f"[{attempt.round_num}] Reflexion reply still empty after "
+                    "retry; using the deterministic fallback"
+                )
+                return self._fallback_reflexion(attempt)
 
             # Save reflexion response
             reflexion_file = (

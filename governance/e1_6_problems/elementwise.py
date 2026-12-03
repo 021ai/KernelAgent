@@ -18,6 +18,11 @@ Forward only, float32, no bias, no transpose, no autocast.
 
 import torch
 
+# Explicit optimization target: the case-suite verifier and the benchmark
+# contract must agree on the direction, otherwise the coverage gate rejects
+# every measured suite score.
+KERNELAGENT_OPTIMIZATION_TARGET = "forward"
+
 ROWS = 512
 HIDDEN = 4096
 

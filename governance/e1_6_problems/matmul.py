@@ -16,6 +16,11 @@ verification timeout on a shared node.
 
 import torch
 
+# Explicit optimization target: the case-suite verifier and the benchmark
+# contract must agree on the direction, otherwise the coverage gate rejects
+# every measured suite score.
+KERNELAGENT_OPTIMIZATION_TARGET = "forward"
+
 M = 512
 N = 512
 K = 512

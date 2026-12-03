@@ -24,6 +24,7 @@ from .models import (
     BirthCell,
     CertifiedSample,
     RejectedSample,
+    REASON_ENTRY_NOT_CERTIFIED,
     REASON_GAIN_NOT_ROBUST,
     REASON_MERE_RETRIEVAL,
     REASON_NO_DELIVERY,
@@ -60,7 +61,8 @@ def _load_attempts(
         " a.decision_json, a.created_at,"
         " r.session_id AS session_id,"
         " w.platform AS platform, w.semantic_type AS family,"
-        " w.contract_json AS contract_json"
+        " w.contract_json AS contract_json,"
+        " w.reference_source AS reference_source"
         " FROM experiment_attempts a"
         " JOIN experiment_runs r ON r.id = a.run_id"
         " JOIN experiment_workloads w ON w.id = r.workload_id"
@@ -165,21 +167,51 @@ def _signature_digest(contract_json: str) -> str:
     return str(sig.get("digest") or "")
 
 
+def _gate1_platforms(conn: sqlite3.Connection) -> set[str]:
+    """Platforms that have at least one gate-1 certified hw_kb entry.
+
+    Gate 1 is only enforced once the knowledge base has been populated: a
+    store that never ran a probe has no entries, and demanding a certified
+    entry there would reject every attempt for a gate that was never opened.
+    """
+    if not _table_exists(conn, "hw_kb_entries"):
+        return set()
+    rows = conn.execute(
+        "SELECT DISTINCT target_platform FROM hw_kb_entries "
+        "WHERE certification_state = 'certified'"
+    ).fetchall()
+    return {str(r[0]) for r in rows}
+
+
+def _gate1_has_entries(conn: sqlite3.Connection) -> bool:
+    if not _table_exists(conn, "hw_kb_entries"):
+        return False
+    return conn.execute("SELECT 1 FROM hw_kb_entries LIMIT 1").fetchone() is not None
+
+
 def certify_samples(
     db_path: Path,
     *,
     platform: str = "",
     contract_version: str = "",
     since: str = "",
+    require_gate1: bool = False,
 ) -> tuple[list[CertifiedSample], list[RejectedSample]]:
     """Evaluate every attempt in the ledger against the three gate-2 conditions.
 
     Returns ``(certified, rejected)``; rejected samples carry a machine-readable
     ``rejection_reason`` and feed the negative pool — nothing is dropped.
+
+    Gate 1 (验真) is chained in front of gate 2: when the store holds hw_kb
+    entries (or ``require_gate1`` is set), an attempt whose platform has no
+    ``certification_state='certified'`` entry is rejected with
+    ``entry_not_certified``.  A store that never ran a probe is unaffected.
     """
     conn = _connect(Path(db_path))
     try:
         attempts = _load_attempts(conn, platform=platform, since=since)
+        gate1_active = require_gate1 or _gate1_has_entries(conn)
+        gate1_platforms = _gate1_platforms(conn) if gate1_active else set()
         certified: list[CertifiedSample] = []
         rejected: list[RejectedSample] = []
         for row in attempts:
@@ -197,6 +229,11 @@ def certify_samples(
             except (TypeError, json.JSONDecodeError):
                 decision = {}
 
+            # Gate 1: the mechanism knowledge must be certified first.
+            if gate1_active and (row["platform"] or "") not in gate1_platforms:
+                rejected.append(RejectedSample(
+                    attempt_id, row["run_id"], REASON_ENTRY_NOT_CERTIFIED, birth))
+                continue
             # Condition 1: verified.
             if not row["verified"]:
                 rejected.append(RejectedSample(
@@ -222,6 +259,7 @@ def certify_samples(
                 kernel_code=row["kernel_code"] or "",
                 decision_snapshot=decision,
                 delivery_evidence=evidence,
+                reference_source=row["reference_source"] or "",
             ))
         return certified, rejected
     finally:

@@ -22,6 +22,11 @@ expression.
 
 import torch
 
+# Explicit optimization target: the case-suite verifier and the benchmark
+# contract must agree on the direction, otherwise the coverage gate rejects
+# every measured suite score.
+KERNELAGENT_OPTIMIZATION_TARGET = "forward"
+
 ROWS = 1024
 HIDDEN = 2048
 EPS = 1e-5

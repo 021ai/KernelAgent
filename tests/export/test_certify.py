@@ -43,7 +43,9 @@ def _seed(db: Path) -> None:
     """Five attempt classes (a)-(e) from the module-7 test spec."""
     conn = sqlite3.connect(str(db))
     conn.execute(
-        "INSERT INTO experiment_workloads VALUES ('w1','matmul','musa','triton',?, '2026-01-01')",
+        "INSERT INTO experiment_workloads (id, semantic_type, platform,"
+        " kernel_backend, contract_json, created_at)"
+        " VALUES ('w1','matmul','musa','triton',?, '2026-01-01')",
         (CONTRACT,),
     )
     conn.execute(

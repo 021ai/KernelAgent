@@ -508,6 +508,18 @@ def contract(model, inputs, output, *, direction, backward=None, saved_state=Non
         payload["backward"] = {**backward, "saved_state": saved_state or [],
                                "saved_state_source": "reference_autograd_hooks"}
     payload["digest"] = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:24]
+    # ``operator_signature`` is the stable identity of the operator this contract
+    # describes.  Gate-2 certification reads it to build the birth cell and to
+    # detect cross-operator leakage, so it must be produced here rather than
+    # reconstructed by each consumer.  The digest is computed *before* the key is
+    # inserted to avoid a self-reference.
+    payload["operator_signature"] = {
+        "version": "operator_signature_v1",
+        "digest": hashlib.sha256(
+            json.dumps(payload, sort_keys=True).encode()
+        ).hexdigest()[:24],
+        "source": "case_suite_contract",
+    }
     return payload
 
 
@@ -652,7 +664,10 @@ def paired_cases(parent, candidate):
 
 
 def same_contract(checked, measured):
-    ignored = {"digest", "verification_tolerance"}
+    # ``operator_signature`` is derived from the rest of the payload, so it adds
+    # no independent information to the comparison; comparing it would make every
+    # historical workload mismatch the moment the field was introduced.
+    ignored = {"digest", "verification_tolerance", "operator_signature"}
     return ({key: value for key, value in checked.items() if key not in ignored} ==
             {key: value for key, value in measured.items() if key not in ignored})
 

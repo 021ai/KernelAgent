@@ -70,6 +70,7 @@ from triton_kernel_agent.experience import (
     build_operator_signature,
     collect_environment,
     format_experience_context,
+    reference_source_from_problem,
 )
 from triton_kernel_agent.task_contract import attach_to_environment, build_task_contract
 
@@ -89,6 +90,34 @@ def _validate_target_improvement_pct(value: float | None) -> float | None:
 def _experience_direction(problem_description: str) -> str:
     """Read the bridge's explicit optimization target, never infer from code text."""
     return declared_execution_direction(problem_description) or "unknown"
+
+
+def _claims_from_comparison(comparison: dict[str, Any]) -> list[dict[str, Any]]:
+    """Derive a claim from the measured verdict when the model said nothing.
+
+    A failed or truncated reflection leaves ``claims`` empty, and an empty list
+    used to be recorded as ``unclassified``/``unknown``.  That made every
+    evidence row ``inconclusive`` even when the benchmark had a clear verdict,
+    so the claim is reconstructed from ``comparison.status`` instead.  The
+    predicate is the one ``normalize_claims`` would default to, which keeps the
+    relation check in ``claim_relation`` meaningful.
+    """
+    status = str((comparison or {}).get("status") or "")
+    if status == "faster":
+        return [{
+            "text": "The candidate kernel is faster than the parent kernel.",
+            "claim_type": "performance_recommendation",
+            "predicate": "candidate_improves_parent",
+            "conditions": {},
+        }]
+    if status in {"slower", "inconclusive"}:
+        return [{
+            "text": "The candidate kernel does not improve on the parent kernel.",
+            "claim_type": "performance_warning",
+            "predicate": "candidate_does_not_improve_parent",
+            "conditions": {},
+        }]
+    return []
 
 
 def _target_improvement_reached(
@@ -517,6 +546,10 @@ class OptimizationManager:
         # attached to experience records (see _record_* methods).
         self._active_problem_description = problem_description
         self._active_reference_source = None
+        # Lineage: program_id (``initial`` / ``r1_w0``) is a round label, not a
+        # ledger key.  Map it to the attempt id that actually measured it so
+        # ``parent_ref`` can point at a real row.
+        self._attempt_ids_by_program: dict[str, str] = {}
         self._active_experience_signature = build_operator_signature(
             problem_description,
         )
@@ -644,6 +677,7 @@ class OptimizationManager:
                 initial_kernel, initial_kernel_time,
                 "Benchmarked verified starting kernel",
                 samples_ms=initial_samples,
+                program_id=initial_entry.program_id,
             )
             current_hash = hashlib.sha256(initial_kernel.encode("utf-8")).hexdigest()
             best_time = initial_kernel_time
@@ -721,6 +755,7 @@ class OptimizationManager:
                         baseline_samples_ms=parent_samples,
                         comparison=comparison,
                         case_measurements=measured_cases if callable(pair_fn) else None,
+                        program_id="historical_initial",
                     )
                 adopted = bool(usable and comparison.get("adopt") and candidate_time < best_time)
                 decision = (
@@ -938,6 +973,12 @@ class OptimizationManager:
                 self.logger.warning("Ignoring reflection from a different attempt round")
                 reflexion = {}
             claims = normalize_claims(reflexion.get("claims"))
+            if not claims and verified:
+                # A3 fixed the empty-reply case, but a reflection can still be
+                # absent (record-only paths, retries exhausted).  Fall back to
+                # the measured verdict so the claim is classifiable instead of
+                # being stored as ``unclassified``.
+                claims = _claims_from_comparison(attempt.get("comparison") or {})
             lessons = reflexion.get("lessons") or []
             lesson = "; ".join(str(item) for item in lessons)
             if not lesson:
@@ -947,7 +988,13 @@ class OptimizationManager:
                 "memory_sol_pct": attempt.get("memory_sol_pct", 0.0),
                 "combined_sol_pct": attempt.get("combined_sol_pct", 0.0),
             }
-            self.experience_store.add_online(
+            # ``result["parent_id"]`` is the strategy's round label
+            # (``initial`` / ``r1_w0``), never a ledger key.  Resolve it to the
+            # attempt id that actually measured that program so that
+            # ``certify._delivery_evidence()`` form (a) can follow the lineage.
+            parent_label = str(result.get("parent_id") or "")
+            parent_ref = self._lineage_map().get(parent_label, "")
+            _, attempt_id = self.experience_store.add_online_with_id(
                 ExperienceRecord(
                     signature=self._active_experience_signature,
                     direction=getattr(self, "_active_experience_direction", "unknown"),
@@ -959,6 +1006,7 @@ class OptimizationManager:
                     case_results=tuple(attempt.get("case_results") or ()),
                     case_measurements=tuple(attempt.get("case_measurements") or ()),
                     comparison=attempt.get("comparison") or {},
+                    coverage_gate=attempt.get("coverage_gate") or {},
                     action=str(attempt.get("recommended_fix") or ""),
                     bottleneck=str(attempt.get("bottleneck_category") or ""),
                     lesson=lesson,
@@ -981,8 +1029,17 @@ class OptimizationManager:
                         str(key): str(value)
                         for key, value in (attempt.get("config_changes") or {}).items()
                     },
-                    parent_ref=str(result.get("parent_id") or ""),
+                    parent_ref=parent_ref,
                     hardware=str(result.get("hardware") or ""),
+                    # The PyTorch reference is the ``input`` side of an SFT
+                    # translation sample.  It is extracted from the problem
+                    # text rather than from ``_active_reference_source``:
+                    # that attribute feeds ``build_task_contract``, where a
+                    # non-None value turns on graph tracing and changes the
+                    # contract digest, so it stays None on purpose.
+                    reference_source=reference_source_from_problem(
+                        getattr(self, "_active_problem_description", "") or ""
+                    ),
                     environment={
                         **collect_environment(),
                         # M1.1: contract attribution block (same as agent.py).
@@ -1009,6 +1066,24 @@ class OptimizationManager:
                 session_id=getattr(self, "_experience_session_id", uuid4().hex),
                 test_suite_hash=getattr(self, "_experience_test_hash", ""),
             )
+            # The strategy names this program ``r{round}_w{worker}``; record the
+            # mapping so the next round's ``parent_ref`` resolves to this row.
+            self._lineage_map()[
+                f"r{attempt.get('round_num')}_w{attempt.get('worker_id', 0)}"
+            ] = attempt_id
+
+    def _lineage_map(self) -> dict[str, str]:
+        """Program label -> ledger attempt id, created on first use.
+
+        ``_record_experiences`` and ``_record_measured_start`` are reachable on
+        managers built without ``run_optimization`` (resumed and record-only
+        paths), so the map cannot be assumed to exist.
+        """
+        mapping = getattr(self, "_attempt_ids_by_program", None)
+        if not isinstance(mapping, dict):
+            mapping = {}
+            self._attempt_ids_by_program = mapping
+        return mapping
 
     def _record_measured_start(
         self, kernel_code: str, time_ms: float, action: str,
@@ -1017,11 +1092,16 @@ class OptimizationManager:
         comparison: dict[str, Any] | None = None,
         baseline_samples_ms: list[float] | None = None,
         case_measurements: list[dict[str, Any]] | None = None,
-    ) -> None:
-        """Retain a valid starting point even if later rounds never improve it."""
+        program_id: str = "",
+    ) -> str:
+        """Retain a valid starting point even if later rounds never improve it.
+
+        Returns the ledger attempt id (``f"{run_id}:{local_id}"``) so callers
+        can register it as the lineage parent of a later attempt.
+        """
         if self.experience_store is None:
-            return
-        self.experience_store.add_online(
+            return ""
+        _, attempt_id = self.experience_store.add_online_with_id(
             ExperienceRecord(
                 signature=self._active_experience_signature,
                 direction=self._active_experience_direction,
@@ -1037,6 +1117,12 @@ class OptimizationManager:
                     (getattr(getattr(self, "benchmarker", None), "last_case_measurements", ()) or ())),
                 parent_ref=parent_ref, hardware=(
                     hardware or getattr(self, "_active_experience_hardware", "")
+                ),
+                # Same reasoning as ``_record_experiences``: the reference is
+                # read from the problem text so that graph tracing (and thus
+                # the contract digest) is not switched on as a side effect.
+                reference_source=reference_source_from_problem(
+                    getattr(self, "_active_problem_description", "") or ""
                 ),
                 environment={
                     **collect_environment(), "model": self.openai_model,
@@ -1058,6 +1144,11 @@ class OptimizationManager:
             session_id=self._experience_session_id,
             test_suite_hash=self._experience_test_hash,
         )
+        if program_id:
+            # Remember which ledger attempt measured this program so that a
+            # later attempt can cite it as its real lineage parent.
+            self._lineage_map()[program_id] = attempt_id
+        return attempt_id
 
     # ------------------------------------------------------------------
     # Thin delegates to platform components

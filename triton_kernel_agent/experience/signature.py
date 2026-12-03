@@ -19,6 +19,38 @@ def declared_execution_direction(source: str) -> str | None:
     )
     return match.group(1) if match else None
 
+
+def declared_operator_family(source: str) -> str | None:
+    """Read an explicit operator family; never infer it from operator text.
+
+    ``_semantic_type`` is a first-match keyword scan, so a reference
+    implementation that legitimately calls ``torch.matmul`` inside an
+    attention or convolution body is classified as ``matmul``.  That collapses
+    distinct families onto one ``semantic_type`` and makes the family-coverage
+    gate under-count.  A problem file may therefore declare its family
+    explicitly, exactly like ``KERNELAGENT_OPTIMIZATION_TARGET`` declares the
+    direction.  The declaration is validated against the known keyword set so
+    a typo cannot silently invent a new family.
+    """
+    match = re.search(
+        r'(?m)^KERNELAGENT_OPERATOR_FAMILY\s*=\s*["\']([A-Za-z_]+)["\']',
+        source,
+    )
+    if not match:
+        return None
+    declared = match.group(1).lower()
+    aliases = {
+        "grouped_gemm": "group_gemm",
+        "gemm": "matmul",
+        "reduce": "reduction",
+        "conv": "convolution",
+        "pool": "pooling",
+    }
+    declared = aliases.get(declared, declared)
+    if declared not in _OPERATOR_KEYWORDS and declared not in aliases.values():
+        return None
+    return declared
+
 _DTYPE_RE = re.compile(
     r"(?:torch\.)?(bfloat16|float16|float32|float64|int8|int16|int32|"
     r"int64|bool|fp8|bf16|fp16|fp32)",
@@ -351,7 +383,7 @@ def build_operator_signature(
             }
         )[:80]
     )
-    semantic_type = _semantic_type(reference)
+    semantic_type = declared_operator_family(reference) or _semantic_type(reference)
     focused, _ = _focused_text(reference)
     components = set(_extract_components(focused))
     components.discard(semantic_type)

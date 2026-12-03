@@ -1,0 +1,316 @@
+"""B5: the one-click scale harness must be correct before it burns GPU hours.
+
+Two things are worth testing without hardware:
+
+* ``declared_operator_family`` - the family declaration is what keeps the
+  family-coverage gate honest.  ``_semantic_type`` is a first-match keyword
+  scan, so an attention reference that calls ``torch.matmul`` is classified as
+  ``matmul``; without the declaration the 12 problem files collapse onto 8
+  families and the ``>= 10 families`` acceptance check can never pass.
+* ``_discover_families`` - a duplicate family silently halves the family count,
+  so it must raise rather than pick one.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from triton_kernel_agent.experience.signature import (
+    _semantic_type,
+    build_operator_signature,
+    declared_operator_family,
+)
+
+from scripts.e2e import run_b5_scale as b5
+
+# A reference body that legitimately calls ``torch.matmul`` and ``softmax``
+# while implementing attention: the keyword scan sees ``matmul`` first.
+ATTENTION_REFERENCE = '''
+import torch
+
+
+def attention(q, k, v):
+    scores = torch.matmul(q, k.transpose(-1, -2)) / (q.shape[-1] ** 0.5)
+    return torch.matmul(torch.softmax(scores, dim=-1), v)
+'''
+
+
+class TestDeclaredOperatorFamily:
+    def test_reads_the_declaration(self):
+        source = 'KERNELAGENT_OPERATOR_FAMILY = "attention"\n' + ATTENTION_REFERENCE
+        assert declared_operator_family(source) == "attention"
+
+    def test_accepts_single_quotes(self):
+        source = "KERNELAGENT_OPERATOR_FAMILY = 'moe'\n"
+        assert declared_operator_family(source) == "moe"
+
+    def test_absent_declaration_returns_none(self):
+        assert declared_operator_family(ATTENTION_REFERENCE) is None
+
+    def test_unknown_name_returns_none(self):
+        # A typo must not invent a new family: the coverage gate would then
+        # count a family that no other part of the system knows about.
+        source = 'KERNELAGENT_OPERATOR_FAMILY = "not_a_real_family"\n'
+        assert declared_operator_family(source) is None
+
+    @pytest.mark.parametrize(
+        ("declared", "expected"),
+        [
+            ("gemm", "matmul"),
+            ("grouped_gemm", "group_gemm"),
+            ("reduce", "reduction"),
+            ("conv", "convolution"),
+            ("pool", "pooling"),
+        ],
+    )
+    def test_aliases_are_normalised(self, declared, expected):
+        source = f'KERNELAGENT_OPERATOR_FAMILY = "{declared}"\n'
+        assert declared_operator_family(source) == expected
+
+    def test_declaration_wins_over_the_keyword_scan(self):
+        source = 'KERNELAGENT_OPERATOR_FAMILY = "attention"\n' + ATTENTION_REFERENCE
+        # The scan alone misclassifies this body: ``softmax`` precedes
+        # ``matmul`` in ``_OPERATOR_KEYWORDS``, so the first match wins and the
+        # family is reported as ``softmax``.
+        assert _semantic_type(source) == "softmax"
+        signature = build_operator_signature(source)
+        assert signature.semantic_type == "attention"
+
+    def test_keyword_scan_still_used_without_a_declaration(self):
+        signature = build_operator_signature(ATTENTION_REFERENCE)
+        assert signature.semantic_type == "softmax"
+        assert signature.semantic_type != "attention"
+
+
+class TestDiscoverFamilies:
+    def test_discovers_every_problem_file(self):
+        families = b5._discover_families()
+        names = [f.name for f in families]
+        assert len(names) == len(set(names)), "families must be unique"
+        assert len(names) >= b5.MIN_FAMILIES, (
+            f"only {len(names)} families discovered, acceptance needs "
+            f">= {b5.MIN_FAMILIES}"
+        )
+
+    def test_every_family_has_a_readable_problem_file(self):
+        for family in b5._discover_families():
+            assert family.path.is_file()
+            assert family.source.strip()
+            assert family.problem_id.startswith("b5_")
+
+    def test_subset_selection(self):
+        families = b5._discover_families(["matmul", "softmax"])
+        assert sorted(f.name for f in families) == ["matmul", "softmax"]
+
+    def test_unknown_family_raises(self):
+        with pytest.raises(ValueError, match="unknown families"):
+            b5._discover_families(["matmul", "definitely_not_a_family"])
+
+    def test_duplicate_family_raises(self, tmp_path, monkeypatch):
+        # Two files claiming one family would silently halve the family count.
+        (tmp_path / "a.py").write_text(
+            'KERNELAGENT_OPERATOR_FAMILY = "matmul"\n', encoding="utf-8"
+        )
+        (tmp_path / "b.py").write_text(
+            'KERNELAGENT_OPERATOR_FAMILY = "matmul"\n', encoding="utf-8"
+        )
+        monkeypatch.setattr(b5, "PROBLEMS_DIR", tmp_path)
+        with pytest.raises(ValueError, match="duplicate family"):
+            b5._discover_families()
+
+    def test_empty_directory_raises(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(b5, "PROBLEMS_DIR", tmp_path)
+        with pytest.raises(ValueError, match="no problem files"):
+            b5._discover_families()
+
+
+class TestProbeSpecs:
+    def test_entries_are_distinct(self):
+        specs = b5._probe_entries()
+        assert len(specs) >= b5.MIN_GATE1_CERTIFIED
+        assert len({s.entry_id for s in specs}) == len(specs)
+
+    def test_applicability_carries_the_real_dtype(self):
+        # A dead expression here once hardcoded "float16" for every entry,
+        # which would make the bf16 probes claim the wrong dtype.
+        for spec in b5._probe_entries():
+            assert spec.dtype in spec.mechanism
+            assert spec.dtype in {"float16", "bfloat16"}
+
+    def test_example_contains_both_sides(self):
+        for spec in b5._probe_entries():
+            assert "def run()" in spec.example
+            assert "def reference()" in spec.example
+            assert "# base:" in spec.example
+
+    def test_tolerance_widens_with_precision_loss(self):
+        by_dtype = {s.dtype: s for s in b5._probe_entries()}
+        assert by_dtype["bfloat16"].atol > by_dtype["float16"].atol
+
+
+class TestTolerancePolicy:
+    def test_accumulating_families_are_widened(self):
+        for family in ("matmul", "group_gemm", "convolution", "attention", "moe"):
+            assert family in b5.TOLERANCE_BY_FAMILY
+
+    def test_elementwise_families_keep_the_dtype_default(self):
+        for family in ("elementwise", "softmax", "layernorm", "rmsnorm",
+                       "reduction", "pooling", "transpose"):
+            assert family not in b5.TOLERANCE_BY_FAMILY
+
+    def test_apply_tolerance_sets_and_clears(self, monkeypatch):
+        monkeypatch.delenv("KERNELAGENT_VERIFY_RTOL", raising=False)
+        monkeypatch.delenv("KERNELAGENT_VERIFY_ATOL", raising=False)
+        b5._apply_tolerance("matmul")
+        import os
+
+        assert float(os.environ["KERNELAGENT_VERIFY_RTOL"]) == pytest.approx(1e-2)
+        assert float(os.environ["KERNELAGENT_VERIFY_ATOL"]) == pytest.approx(1e-1)
+        # A family without an override must clear the previous one, otherwise
+        # the widened matmul tolerance leaks into the next family.
+        b5._apply_tolerance("softmax")
+        assert "KERNELAGENT_VERIFY_RTOL" not in os.environ
+        assert "KERNELAGENT_VERIFY_ATOL" not in os.environ
+
+
+class TestAcceptanceThresholds:
+    def _acceptance(self, tmp_path, **overrides):
+        from types import SimpleNamespace
+
+        stats = {
+            "total": 120,
+            "by_family": {f"f{i}": 10 for i in range(12)},
+            "parent_ref_real": 100,
+            "direction_known": 120,
+            "config_changes": 100,
+            "claims_classified": 90,
+            "claims_total": 100,
+        }
+        stats.update(overrides.pop("stats", {}))
+        gate1 = overrides.pop("gate1", {f"e{i}": "certified" for i in range(4)})
+        report = overrides.pop("report", {
+            "total_attempts": 120,
+            "certified": 90,
+            "pass_rate": 0.75,
+            "rejection_reasons": {},
+            "certified_by_family": {},
+        })
+        export = SimpleNamespace(
+            certify_report=report,
+            purity=overrides.pop("purity", 0.95),
+            validate_errors=overrides.pop("validate_errors", []),
+            leaks=overrides.pop("leaks", []),
+            sft_rows=90,
+            rl_rows=90,
+        )
+        import scripts.e2e.run_b5_scale as module
+
+        original_stats, original_gate1 = module._attempt_stats, module._gate1_states
+        module._attempt_stats = lambda *a, **k: stats
+        module._gate1_states = lambda *a, **k: gate1
+        try:
+            return module._acceptance(tmp_path / "x.sqlite3", export, "musa")
+        finally:
+            module._attempt_stats, module._gate1_states = original_stats, original_gate1
+
+    def test_all_thresholds_met_passes(self, tmp_path):
+        result = self._acceptance(tmp_path)
+        assert result["passed"], [c for c in result["checks"] if not c["passed"]]
+
+    def test_too_few_families_fails(self, tmp_path):
+        result = self._acceptance(
+            tmp_path, stats={"by_family": {f"f{i}": 20 for i in range(5)}}
+        )
+        assert not result["passed"]
+        assert not next(c for c in result["checks"] if "families" in c["name"])["passed"]
+
+    def test_too_few_attempts_fails(self, tmp_path):
+        result = self._acceptance(tmp_path, stats={"total": 40})
+        assert not next(c for c in result["checks"] if "attempts" in c["name"])["passed"]
+
+    def test_uncertified_gate1_fails(self, tmp_path):
+        result = self._acceptance(tmp_path, gate1={"e0": "probed", "e1": "candidate"})
+        assert not next(
+            c for c in result["checks"] if "gate-1" in c["name"]
+        )["passed"]
+
+    def test_low_pass_rate_fails(self, tmp_path):
+        result = self._acceptance(
+            tmp_path, report={"total_attempts": 120, "certified": 30,
+                              "pass_rate": 0.25, "rejection_reasons": {},
+                              "certified_by_family": {}}
+        )
+        assert not next(
+            c for c in result["checks"] if "pass_rate" in c["name"]
+        )["passed"]
+
+    def test_low_purity_fails(self, tmp_path):
+        result = self._acceptance(tmp_path, purity=0.5)
+        assert not next(c for c in result["checks"] if "purity" in c["name"])["passed"]
+
+    def test_validate_errors_fail(self, tmp_path):
+        result = self._acceptance(tmp_path, validate_errors=["bad row"])
+        assert not next(
+            c for c in result["checks"] if "validate_errors" in c["name"]
+        )["passed"]
+
+    def test_leaks_fail(self, tmp_path):
+        result = self._acceptance(tmp_path, leaks=["answer in prompt"])
+        assert not next(c for c in result["checks"] if "leaks" in c["name"])["passed"]
+
+    def test_round_label_parent_ref_fails(self, tmp_path):
+        # A7: 'initial' / 'r1_w0' are round labels, not ledger ids.
+        result = self._acceptance(tmp_path, stats={"parent_ref_real": 0})
+        assert not next(
+            c for c in result["checks"] if "parent_ref" in c["name"]
+        )["passed"]
+
+    def test_unclassified_claims_fail(self, tmp_path):
+        result = self._acceptance(
+            tmp_path, stats={"claims_classified": 10, "claims_total": 100}
+        )
+        assert not next(
+            c for c in result["checks"] if "claim classified" in c["name"]
+        )["passed"]
+
+    def test_empty_config_changes_fail(self, tmp_path):
+        result = self._acceptance(tmp_path, stats={"config_changes": 0})
+        assert not next(
+            c for c in result["checks"] if "config_changes" in c["name"]
+        )["passed"]
+
+
+class TestProgressRoundTrip:
+    def test_missing_progress_is_empty(self, tmp_path):
+        progress = b5._load_progress(tmp_path)
+        assert progress["families"] == {}
+        assert progress["gate1"] == []
+
+    def test_save_then_load(self, tmp_path):
+        b5._save_progress(tmp_path, {"families": {"matmul": {"status": "ok"}},
+                                     "gate1": [{"entry_id": "e"}],
+                                     "started_at": "2026-12-03T00:00:00+00:00"})
+        progress = b5._load_progress(tmp_path)
+        assert progress["families"]["matmul"]["status"] == "ok"
+        assert progress["gate1"][0]["entry_id"] == "e"
+
+    def test_corrupt_progress_degrades_to_empty(self, tmp_path):
+        (tmp_path / b5.PROGRESS_FILENAME).write_text("{not json", encoding="utf-8")
+        assert b5._load_progress(tmp_path)["families"] == {}
+
+
+class TestCliSurface:
+    def test_defaults(self):
+        args = b5._parse_args([])
+        assert args.rounds == 5
+        assert args.workers == 2
+        assert args.platform == "musa"
+        assert not args.smoke and not args.dry_run
+
+    def test_smoke_and_dry_run_are_flags(self):
+        args = b5._parse_args(["--smoke", "--dry-run", "--resume"])
+        assert args.smoke and args.dry_run and args.resume
+
+    def test_skip_flags(self):
+        args = b5._parse_args(["--skip-gate1", "--skip-export", "--skip-generate"])
+        assert args.skip_gate1 and args.skip_export and args.skip_generate

@@ -27,6 +27,12 @@ import torch
 # every measured suite score.
 KERNELAGENT_OPTIMIZATION_TARGET = "forward"
 
+# Explicit operator family: the keyword scan in ``_semantic_type`` is a
+# first-match over the reference body, so a family whose reference calls
+# ``torch.matmul``/``softmax`` internally would be misclassified and the
+# family-coverage gate would under-count distinct operators.
+KERNELAGENT_OPERATOR_FAMILY = "reduction"
+
 ROWS = 1024
 HIDDEN = 2048
 EPS = 1e-5

@@ -73,7 +73,32 @@ def refine(w, test_code=GOOD_TEST):
 # --------------------------------------------------- A0: resolver / clamp sync
 @pytest.fixture(autouse=True)
 def _clear_env(monkeypatch):
+    """Keep these tests hermetic against the repo-root ``.env``.
+
+    ``triton_kernel_agent.agent`` calls ``load_dotenv()`` at import/run time,
+    which leaks ``OPENAI_API_KEY`` and ``KERNELAGENT_OUTPUT_CAP`` into
+    ``os.environ`` for the rest of the pytest session. Both change the
+    output-cap resolution path:
+
+    * ``OPENAI_API_KEY`` makes ``get_model_provider`` succeed, so
+      ``VerificationWorker.__init__`` resolves a real registry cap (32000 for
+      gpt-5) instead of the offline default 16384 -- the mocked 16384-token
+      responses then fall below the truncation threshold and no continuation
+      is attempted.
+    * ``KERNELAGENT_OUTPUT_CAP`` overrides the cap outright.
+
+    Clearing both restores the offline default (16384) these tests assume.
+
+    The provider *instance* cache must be reset too: once an ``OpenAIProvider``
+    is built while ``OPENAI_API_KEY`` is set, ``_provider_instances`` keeps it
+    (with a live client) for the rest of the session, so ``is_available()``
+    stays True even after the env var is gone.
+    """
     monkeypatch.delenv("KERNELAGENT_OUTPUT_CAP", raising=False)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    from utils.providers import models as _models
+
+    monkeypatch.setattr(_models, "_provider_instances", {})
 
 
 def test_resolve_output_cap_priority(monkeypatch):

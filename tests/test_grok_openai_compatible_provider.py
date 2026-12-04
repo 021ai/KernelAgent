@@ -1,5 +1,19 @@
+import pytest
+
 from utils.providers.available_models import AVAILABLE_MODELS
 from utils.providers.grok_provider import GrokProvider
+
+
+@pytest.fixture(autouse=True)
+def _clear_output_cap(monkeypatch):
+    """Keep these tests hermetic against the repo-root ``.env``.
+
+    ``load_dotenv()`` leaks ``KERNELAGENT_OUTPUT_CAP`` into ``os.environ`` for
+    the rest of the pytest session; ``resolve_output_cap`` honours it before
+    the provider registry, which would clamp the 50000-token request asserted
+    below down to the env value.
+    """
+    monkeypatch.delenv("KERNELAGENT_OUTPUT_CAP", raising=False)
 
 
 def test_grok_46_is_registered_on_openai_compatible_provider():

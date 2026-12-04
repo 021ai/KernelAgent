@@ -465,11 +465,25 @@ class MusaAcceleratorSpecsProvider(AcceleratorSpecsProvider):
             import torch_musa  # noqa: F401
 
             props = torch.musa.get_device_properties(torch.musa.current_device())
+            total_memory = getattr(props, "total_memory", None)
             return {
                 "name": device_name or torch.musa.get_device_name(),
                 "multi_processor_count": getattr(props, "multi_processor_count", None),
-                "total_memory": getattr(props, "total_memory", None),
+                "total_memory": total_memory,
                 "platform": "musa",
+                # Aliases consumed by ``metric_schema.GPU_SPEC_FIELDS`` so the
+                # diagnosis prompt and the optimization prompt both see real
+                # hardware limits instead of a single "- Name:" line.
+                #
+                # NOTE: torch_musa 2.7.1 exposes only 7 properties
+                # (is_integrated, is_multi_gpu_board, major, minor,
+                #  multi_processor_count, name, total_memory) -- there is no
+                # max_threads_per_multi_processor / l2_cache_size, so those
+                # fields stay absent and the prompt templates must guard them.
+                "sm_count": getattr(props, "multi_processor_count", None),
+                "memory_gb": (
+                    round(total_memory / (1024**3), 1) if total_memory else None
+                ),
             }
         except Exception as exc:
             raise RuntimeError(

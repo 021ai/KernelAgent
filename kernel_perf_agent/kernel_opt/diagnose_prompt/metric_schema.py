@@ -17,12 +17,30 @@ Metric Schema Definitions for NCU Profiling and GPU Specifications.
 
 This module provides the single source of truth for:
 - NCU profiling metric definitions (keys, labels, units)
+- MCU (MUSA) profiling metric definitions (keys, labels, units)
 - GPU specification field definitions
 
 Schema Format: List of tuples (display_label, key, unit_suffix)
 - display_label: Human-readable name shown in prompts
 - key: NCU metric key or GPU spec dictionary key
 - unit_suffix: Unit to append after value (e.g., "%", " GB/s", " bytes")
+
+Two profiler families are supported:
+
+``NCU_METRIC_SECTIONS``
+    NVIDIA Nsight Compute keys (``sm__*`` / ``dram__*`` / ``l1tex__*`` /
+    ``lts__*`` / ``launch__*`` / ``smsp__*``).
+
+``MUSA_METRIC_SECTIONS``
+    MUSA MCU keys.  ``triton_kernel_agent.platform.musa.parse_mcu_metrics``
+    normalizes MCU's human-readable table into ``mcu::<slug>`` keys, so the
+    schema below must use exactly those slugs.  MCU reports the same display
+    name in two sections with different units (``Memory Throughput`` appears as
+    a percentage in *GPU Speed Of Light Throughput* and as ``Gbyte/s`` in
+    *Memory Workload Analysis*); the parser disambiguates the second one by
+    appending the unit slug, hence ``mcu::memory_throughput_gbyte_s``.
+
+Use :func:`get_metric_sections` to pick the right table for a platform.
 """
 
 from typing import Dict, List, Tuple
@@ -149,3 +167,93 @@ NCU_METRIC_SECTIONS: Dict[str, List[MetricDef]] = {
         ),
     ],
 }
+
+# =============================================================================
+# MCU (MUSA) Profiling Metric Sections
+# =============================================================================
+#
+# Keys are the ``mcu::<slug>`` names produced by
+# ``triton_kernel_agent.platform.musa.parse_mcu_metrics``.  MCU's table has no
+# stall/occupancy sections, so the schema is deliberately smaller than the NCU
+# one -- but it covers every metric MCU actually emits, which is what makes the
+# diagnosis prompt show structured sections instead of one ``### Other Metrics``
+# blob.
+#
+# Units mirror MCU's own ``Metric Unit`` column: ``%``, ``us``, ``cycle``,
+# ``Ghz`` and ``Gbyte/s``.
+
+MUSA_METRIC_SECTIONS: Dict[str, List[MetricDef]] = {
+    "MP & Compute Utilization": [
+        ("Compute (MP) Throughput", "mcu::compute_mp_throughput", "%"),
+        (
+            "Compute Throughput (roofline alias)",
+            "sm__throughput.avg.pct_of_peak_sustained_elapsed",
+            "%",
+        ),
+        ("MP Active Cycles", "mcu::mp_active_cycles", " cycles"),
+        ("Elapsed Cycles", "mcu::elapsed_cycles", " cycles"),
+        ("MP Frequency", "mcu::mp_frequency", " GHz"),
+    ],
+    "Memory Bandwidth & Cache": [
+        ("Memory Throughput", "mcu::memory_throughput", "%"),
+        (
+            "Memory Throughput (roofline alias)",
+            "gpu__compute_memory_throughput.avg.pct_of_peak_sustained_elapsed",
+            "%",
+        ),
+        ("DDR Throughput", "mcu::ddr_throughput", "%"),
+        ("L1 Cache Throughput", "mcu::l1_cache_throughput", "%"),
+        ("L2 Cache Throughput", "mcu::l2_cache_throughput", "%"),
+        ("LLC Throughput", "mcu::llc_throughput", "%"),
+        ("Memory Throughput (absolute)", "mcu::memory_throughput_gbyte_s", " GB/s"),
+        ("Max Bandwidth", "mcu::max_bandwidth", "%"),
+        ("Mem Busy", "mcu::mem_busy", "%"),
+        ("Mem Pipes Busy", "mcu::mem_pipes_busy", "%"),
+    ],
+    "Cache Hit Rates": [
+        ("L1 Hit Rate", "mcu::l1_hit_rate", "%"),
+        ("L2 Hit Rate", "mcu::l2_hit_rate", "%"),
+        ("LLC Hit Rate", "mcu::llc_hit_rate", "%"),
+    ],
+    "Timing & Clocks": [
+        ("Duration", "mcu::duration", " us"),
+        ("LLC Frequency", "mcu::llc_frequency", " GHz"),
+        ("DDR Frequency", "mcu::ddr_frequency", " GHz"),
+    ],
+}
+
+#: Platform name -> metric section table.
+METRIC_SECTIONS_BY_PLATFORM: Dict[str, Dict[str, List[MetricDef]]] = {
+    "cuda": NCU_METRIC_SECTIONS,
+    "nvidia": NCU_METRIC_SECTIONS,
+    "musa": MUSA_METRIC_SECTIONS,
+}
+
+
+def get_metric_sections(
+    platform: str | None = None,
+    ncu_metrics: Dict[str, object] | None = None,
+) -> Dict[str, List[MetricDef]]:
+    """Return the metric section table for ``platform``.
+
+    Args:
+        platform: ``"musa"`` / ``"cuda"`` / ``"nvidia"``.  ``None`` or an
+            unknown value falls back to the NVIDIA table.
+        ncu_metrics: Optional metric dict used as a tie-breaker when
+            ``platform`` is unknown.  If any key starts with ``mcu::`` the MUSA
+            table is returned, because only MCU emits that prefix.
+
+    Returns:
+        The matching section table (never ``None``).
+    """
+    if platform:
+        table = METRIC_SECTIONS_BY_PLATFORM.get(platform.lower())
+        if table is not None:
+            return table
+
+    if ncu_metrics:
+        for key in ncu_metrics:
+            if isinstance(key, str) and key.startswith("mcu::"):
+                return MUSA_METRIC_SECTIONS
+
+    return NCU_METRIC_SECTIONS

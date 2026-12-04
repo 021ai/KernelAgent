@@ -34,7 +34,7 @@ from typing import Any
 from kernel_perf_agent.kernel_opt.diagnose_prompt.metric_schema import (
     GPU_MEMORY_FIELDS,
     GPU_SPEC_FIELDS,
-    NCU_METRIC_SECTIONS,
+    get_metric_sections,
 )
 from kernel_perf_agent.kernel_opt.roofline.ncu_roofline import RooflineResult
 
@@ -72,7 +72,7 @@ class BottleneckResult:
 
 
 BOTTLENECK_PROMPT = """\
-You are a GPU performance expert analyzing Triton kernel profiling data.
+You are a GPU performance expert analyzing {kernel_kind} kernel profiling data.
 
 ## Task
 Analyze the NCU metrics and identify {num_bottlenecks} performance bottleneck(s). For each, classify as:
@@ -97,7 +97,7 @@ Analyze the NCU metrics and identify {num_bottlenecks} performance bottleneck(s)
 {ncu_metrics}
 
 ## Kernel Code
-```python
+```{code_fence}
 {kernel_code}
 ```
 
@@ -135,6 +135,10 @@ Requirements:
 def _fmt_value(v: Any) -> str:
     """Format a value for display in prompts."""
     if isinstance(v, float):
+        # Cycle counters arrive as floats (``129209.0``) and ``.3g`` would
+        # render them as ``1.29e+05``, which is hard to read in a prompt.
+        if v.is_integer() and abs(v) >= 1000:
+            return str(int(v))
         return f"{v:.3g}"
     if isinstance(v, int):
         return str(v)
@@ -160,14 +164,67 @@ def _format_gpu_specs(gpu_specs: dict[str, Any]) -> str:
     return "\n".join(lines) if lines else "N/A"
 
 
-def _format_ncu_metrics(ncu_metrics: dict[str, Any]) -> str:
-    """Format NCU metrics grouped by section using metric_schema definitions."""
+def _flatten_ncu_metrics(ncu_metrics: dict[str, Any]) -> dict[str, Any]:
+    """Flatten ``{kernel_name: {metric: value}}`` into ``{metric: value}``.
+
+    Profilers return metrics keyed by kernel name, and a single run can contain
+    several kernels (the Triton/MUSA kernel plus PyTorch internals such as
+    ``at::*``).  The prompt used to receive that nested dict verbatim, so the
+    whole thing was rendered as one Python ``repr`` line under
+    ``### Other Metrics`` and the LLM never saw a single labelled metric.
+
+    Selection rules, in order:
+    1. Drop PyTorch internal kernels (``at::*`` / ``void at::*``).
+    2. Prefer the first remaining kernel.
+    3. Fall back to the first kernel of any kind.
+    4. If the dict is already flat (values are not dicts), return it unchanged.
+    """
+    if not ncu_metrics:
+        return {}
+
+    nested = {
+        name: metrics
+        for name, metrics in ncu_metrics.items()
+        if isinstance(metrics, dict)
+    }
+    if not nested:
+        # Already flat.
+        return dict(ncu_metrics)
+
+    non_torch = {
+        name: metrics
+        for name, metrics in nested.items()
+        if not name.startswith("at::") and not name.startswith("void at::")
+    }
+    chosen = non_torch or nested
+    return dict(next(iter(chosen.values())))
+
+
+def _format_ncu_metrics(
+    ncu_metrics: dict[str, Any],
+    platform: str | None = None,
+) -> str:
+    """Format profiler metrics grouped by section using metric_schema definitions.
+
+    Args:
+        ncu_metrics: Either a flat ``{metric: value}`` dict or the nested
+            ``{kernel_name: {metric: value}}`` dict returned by the profilers.
+        platform: ``"musa"`` / ``"cuda"``.  When ``None`` the table is inferred
+            from the metric keys (``mcu::*`` implies MUSA).
+
+    Returns:
+        Markdown-ish text with one ``### <section>`` block per non-empty
+        section, followed by ``### Other Metrics`` for anything unmatched.
+    """
+    flat_metrics = _flatten_ncu_metrics(ncu_metrics)
+    sections = get_metric_sections(platform, flat_metrics)
+
     lines = []
 
-    for section_name, metric_defs in NCU_METRIC_SECTIONS.items():
+    for section_name, metric_defs in sections.items():
         section_lines = []
         for label, key, unit in metric_defs:
-            value = ncu_metrics.get(key)
+            value = flat_metrics.get(key)
             if value is not None:
                 section_lines.append(f"  - {label}: {_fmt_value(value)}{unit}")
 
@@ -175,15 +232,29 @@ def _format_ncu_metrics(ncu_metrics: dict[str, Any]) -> str:
             lines.append(f"### {section_name}")
             lines.extend(section_lines)
 
-    schema_keys = {key for _, key, _ in sum(NCU_METRIC_SECTIONS.values(), [])}
-    other_keys = sorted(set(ncu_metrics.keys()) - schema_keys)
+    schema_keys = {key for _, key, _ in sum(sections.values(), [])}
+    other_keys = sorted(set(flat_metrics.keys()) - schema_keys)
     if other_keys:
         lines.append("### Other Metrics")
         for key in other_keys:
-            value = ncu_metrics[key]
+            value = flat_metrics[key]
             lines.append(f"  - {key}: {_fmt_value(value)}")
 
     return "\n".join(lines) if lines else "N/A"
+
+
+def _resolve_kernel_kind(gpu_specs: dict[str, Any] | None) -> tuple[str, str]:
+    """Return ``(kernel_kind, code_fence)`` for the target platform.
+
+    The prompt used to hardcode "Triton" and a ```python fence, which is wrong
+    for the native MUSA backend: its kernel is a ``kernel.mu`` C++ file built by
+    ``mcc``, so telling the LLM it is looking at Triton both mislabels the
+    language and invites Triton-specific advice.
+    """
+    platform = (gpu_specs or {}).get("platform")
+    if platform == "musa":
+        return "native MUSA (kernel.mu / mcc)", "cpp"
+    return "Triton", "python"
 
 
 def build_bottleneck_prompt(
@@ -194,22 +265,32 @@ def build_bottleneck_prompt(
     num_bottlenecks: int = 1,
     num_causes: int = 2,
     num_fixes: int = 1,
+    kernel_kind: str | None = None,
 ) -> str:
     """Build the bottleneck analysis prompt for the LLM.
 
     Args:
-        kernel_code: The Triton kernel source code.
-        ncu_metrics: NCU profiling metrics dictionary.
+        kernel_code: The kernel source code (Triton Python or MUSA C++).
+        ncu_metrics: Profiler metrics.  Accepts either the flat
+            ``{metric: value}`` dict or the nested
+            ``{kernel_name: {metric: value}}`` dict the profilers return.
         roofline: Roofline analysis result.
         gpu_specs: GPU hardware specifications.
         num_bottlenecks: Number of bottlenecks to request.
         num_causes: Number of root causes per bottleneck.
         num_fixes: Number of recommended fixes per root cause.
+        kernel_kind: Human-readable kernel language label.  When ``None`` it is
+            derived from ``gpu_specs["platform"]`` so the prompt never claims a
+            MUSA kernel is Triton.
 
     Returns:
         Formatted prompt string for the LLM.
     """
+    derived_kind, code_fence = _resolve_kernel_kind(gpu_specs)
+    platform = (gpu_specs or {}).get("platform")
     return BOTTLENECK_PROMPT.format(
+        kernel_kind=kernel_kind or derived_kind,
+        code_fence=code_fence,
         num_bottlenecks=num_bottlenecks,
         num_causes=num_causes,
         num_fixes=num_fixes,
@@ -222,7 +303,7 @@ def build_bottleneck_prompt(
         at_roofline="Yes" if roofline.at_roofline else "No",
         uses_tc="Yes" if roofline.uses_tensor_cores else "No",
         roofline_warnings="; ".join(roofline.warnings) or "None",
-        ncu_metrics=_format_ncu_metrics(ncu_metrics),
+        ncu_metrics=_format_ncu_metrics(ncu_metrics, platform=platform),
         kernel_code=kernel_code,
     )
 

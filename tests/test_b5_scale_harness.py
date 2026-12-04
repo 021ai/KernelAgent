@@ -13,6 +13,8 @@ Two things are worth testing without hardware:
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from triton_kernel_agent.experience.signature import (
@@ -459,3 +461,106 @@ class TestCliSurface:
     def test_skip_flags(self):
         args = b5._parse_args(["--skip-gate1", "--skip-export", "--skip-generate"])
         assert args.skip_gate1 and args.skip_export and args.skip_generate
+
+
+class TestModelNameResolution:
+    """The 2026-12-04 run lost all 100 optimization attempts to a bad default.
+
+    ``--openai-model``'s default was ``os.getenv("OPENAI_MODEL",
+    "claude-opus-4.5")``, evaluated at argparse time.  ``run_b5_scale`` never
+    called ``load_dotenv()``, so the default silently became the hardcoded
+    ``claude-opus-4.5`` while the seed stage (which goes through
+    ``TritonKernelAgent``, and therefore loads ``.env`` itself) used the real
+    model.  Every worker then failed with
+    ``No available provider for model 'claude-opus-4.5'``.
+    """
+
+    def test_env_var_wins(self, monkeypatch):
+        monkeypatch.setenv("OPENAI_MODEL", "some-served-model")
+        assert b5._default_openai_model() == "some-served-model"
+
+    def test_fallback_is_not_the_unserved_model(self, monkeypatch):
+        monkeypatch.delenv("OPENAI_MODEL", raising=False)
+        resolved = b5._default_openai_model()
+        assert resolved == b5.FALLBACK_OPENAI_MODEL
+        assert resolved != "claude-opus-4.5"
+
+    def test_empty_env_var_falls_back(self, monkeypatch):
+        monkeypatch.setenv("OPENAI_MODEL", "")
+        assert b5._default_openai_model() == b5.FALLBACK_OPENAI_MODEL
+
+    def test_argparse_default_uses_the_helper(self, monkeypatch):
+        monkeypatch.setenv("OPENAI_MODEL", "some-served-model")
+        assert b5._parse_args([]).openai_model == "some-served-model"
+
+    def test_explicit_flag_still_wins(self, monkeypatch):
+        monkeypatch.setenv("OPENAI_MODEL", "some-served-model")
+        args = b5._parse_args(["--openai-model", "explicit-model"])
+        assert args.openai_model == "explicit-model"
+
+    def test_module_loads_dotenv_before_argparse(self):
+        """``load_dotenv`` must run at import time, not inside ``main``."""
+        source = Path(b5.__file__).read_text(encoding="utf-8")
+        load_at = source.find("load_dotenv(_ROOT")
+        parse_at = source.find("def _parse_args")
+        assert load_at != -1, "run_b5_scale must load .env"
+        assert parse_at != -1
+        assert load_at < parse_at, ".env must be loaded before argparse runs"
+
+
+class TestFamilyStatusHonesty:
+    """``status: ok`` must not hide a run where every worker failed.
+
+    ``OptimizationManager.run_optimization`` returns ``success=True`` whenever
+    the best program has a finite time, and the seed baseline always does.  On
+    2026-12-04 all 10 families reported ``ok`` while producing only their seed
+    baseline, so the harness looked healthy and the failure was invisible until
+    the acceptance table ran.
+    """
+
+    @staticmethod
+    def _record_for(result):
+        """Replay the status decision from ``_run_family``."""
+        record = {"status": "pending", "error": ""}
+        worker_successes = result.get("worker_successes")
+        if not result.get("success"):
+            record["status"] = "optimization_failed"
+        elif isinstance(worker_successes, int) and worker_successes == 0:
+            record["status"] = "optimization_failed"
+            record["error"] = (
+                "no optimization worker succeeded; only the seed baseline was "
+                "recorded (check the LLM model name and provider credentials)"
+            )
+        else:
+            record["status"] = "ok"
+        return record
+
+    def test_all_workers_failed_is_not_ok(self):
+        record = self._record_for(
+            {"success": True, "worker_successes": 0, "worker_failures": 10}
+        )
+        assert record["status"] == "optimization_failed"
+        assert "no optimization worker succeeded" in record["error"]
+
+    def test_some_workers_succeeded_is_ok(self):
+        record = self._record_for(
+            {"success": True, "worker_successes": 3, "worker_failures": 7}
+        )
+        assert record["status"] == "ok"
+        assert record["error"] == ""
+
+    def test_manager_failure_is_not_ok(self):
+        record = self._record_for(
+            {"success": False, "worker_successes": 0, "worker_failures": 10}
+        )
+        assert record["status"] == "optimization_failed"
+
+    def test_missing_counters_keep_the_old_behaviour(self):
+        """Older managers do not report the counters; do not regress them."""
+        record = self._record_for({"success": True})
+        assert record["status"] == "ok"
+
+    def test_run_family_reads_the_counters(self):
+        source = Path(b5.__file__).read_text(encoding="utf-8")
+        assert 'result.get("worker_successes")' in source
+        assert "no optimization worker succeeded" in source

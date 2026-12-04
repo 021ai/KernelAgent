@@ -79,6 +79,26 @@ _ROOT = Path(__file__).resolve().parents[2]
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
+# Load .env BEFORE argparse reads OPENAI_MODEL.
+#
+# ``--openai-model``'s default is ``os.getenv("OPENAI_MODEL", "claude-opus-4.5")``
+# and argparse evaluates that default at parse time.  ``TritonKernelAgent``
+# calls ``load_dotenv()`` itself, so the *seed* stage always picked up the real
+# model -- but the optimization stage is handed ``args.openai_model``, which
+# without this call had already fallen back to the hardcoded
+# "claude-opus-4.5".  The 2026-12-04 run lost all 100 optimization attempts to
+# ``No available provider for model 'claude-opus-4.5'`` for exactly this
+# reason: every family reported ``ok`` while producing only its seed baseline.
+#
+# ``run_musa_opt_experience.py`` has carried this fix since E1-6; this script
+# was written later and missed it.
+try:
+    from dotenv import load_dotenv
+
+    load_dotenv(_ROOT / ".env")
+except Exception:  # noqa: BLE001 - .env is optional
+    pass
+
 PROBLEMS_DIR = _ROOT / "governance" / "e1_6_problems"
 DEFAULT_OUT_DIR = _ROOT / "e2e_results" / "B5_20261203"
 PROGRESS_FILENAME = "progress.json"
@@ -713,8 +733,25 @@ def _run_family(
             "best_time_ms": result.get("best_time_ms"),
             "total_rounds": result.get("total_rounds"),
             "top_kernels": len(result.get("top_kernels") or []),
+            "worker_successes": result.get("worker_successes"),
+            "worker_failures": result.get("worker_failures"),
         }
-        record["status"] = "ok" if result.get("success") else "optimization_failed"
+        # ``result["success"]`` is True whenever the seed baseline has a finite
+        # time, so it stays True even when every optimization worker failed.
+        # Treat "no worker ever succeeded" as a failure, otherwise a broken LLM
+        # configuration is reported as ``ok`` and the run looks healthy while
+        # producing nothing but seed baselines.
+        worker_successes = result.get("worker_successes")
+        if not result.get("success"):
+            record["status"] = "optimization_failed"
+        elif isinstance(worker_successes, int) and worker_successes == 0:
+            record["status"] = "optimization_failed"
+            record["error"] = (
+                "no optimization worker succeeded; only the seed baseline was "
+                "recorded (check the LLM model name and provider credentials)"
+            )
+        else:
+            record["status"] = "ok"
     except Exception as exc:  # noqa: BLE001 - one family must not kill the run
         LOG.exception(
             "generate: %s optimization raised, family recorded as error",
@@ -900,6 +937,18 @@ def _write_report(out_dir: Path, summary: dict[str, Any]) -> None:
 # ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
+#: Fallback used only when neither ``--openai-model`` nor ``$OPENAI_MODEL`` is
+#: available.  It must be a model the configured provider actually serves --
+#: the previous hardcoded ``"claude-opus-4.5"`` was not, and every optimization
+#: worker died with ``No available provider for model 'claude-opus-4.5'``.
+FALLBACK_OPENAI_MODEL = "DeepSeek-V4.1-Flash"
+
+
+def _default_openai_model() -> str:
+    """Resolve the model name at argparse time, after ``.env`` is loaded."""
+    return os.getenv("OPENAI_MODEL") or FALLBACK_OPENAI_MODEL
+
+
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     ap = argparse.ArgumentParser(
         description="B5: one-click MUSA data generation (10 families / >=100 entries)"
@@ -915,8 +964,8 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     ap.add_argument("--workers", type=int, default=2,
                     help="parallel workers per round (default: 2)")
     ap.add_argument("--gpu-id", type=int, default=0)
-    ap.add_argument("--openai-model",
-                    default=os.getenv("OPENAI_MODEL", "claude-opus-4.5"))
+    ap.add_argument("--openai-model", default=_default_openai_model(),
+                    help="LLM model name (default: $OPENAI_MODEL from .env)")
     ap.add_argument("--platform", default="musa")
     ap.add_argument("--probe-repeat", type=int, default=20,
                     help="inner repeat count for each gate-1 timing sample")

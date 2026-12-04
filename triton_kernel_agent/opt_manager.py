@@ -799,6 +799,14 @@ class OptimizationManager:
         best_mcu_profile: dict[str, Any] | None = None
         best_profile_time = initial_entry.metrics.time_ms
 
+        # Count workers that actually produced a usable candidate.  ``success``
+        # below only means "the best program has a finite time", and the seed
+        # baseline always satisfies that -- so a run where every optimization
+        # worker failed still reports ``success=True``.  Callers that need to
+        # tell "optimized" from "only the seed survived" must read this.
+        worker_successes = 0
+        worker_failures = 0
+
         # Round loop
         round_num = 0
         target_reached = bool(
@@ -855,6 +863,8 @@ class OptimizationManager:
 
             # Log per-round winner summary
             successful = [r for r in results if r.get("success")]
+            worker_successes += len(successful)
+            worker_failures += len(results) - len(successful)
             if successful:
                 best = min(successful, key=lambda r: r.get("time_ms", float("inf")))
                 self.logger.info(
@@ -909,6 +919,12 @@ class OptimizationManager:
             "kernel_code": best.kernel_code if best else None,
             "best_time_ms": best.metrics.time_ms if best else float("inf"),
             "total_rounds": round_num,
+            # ``success`` is True whenever the seed baseline has a finite time,
+            # even if every optimization worker failed.  These two counters let
+            # a caller distinguish "the optimizer produced candidates" from
+            # "only the seed survived".
+            "worker_successes": worker_successes,
+            "worker_failures": worker_failures,
             "pytorch_baseline_ms": pytorch_baseline,
             "pytorch_compile_ms": pytorch_compile_time,
             "initial_kernel_time_ms": initial_kernel_time,

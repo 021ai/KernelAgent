@@ -1,5 +1,34 @@
-## Reduction optimization focus
-Use MCU evidence to choose among load coalescing, reduction hierarchy,
-occupancy, synchronization, and accumulation changes.
+## Reduction optimization focus (MUSA)
+
+Work through this checklist in order and state which knobs you changed.
+
+1. **Reduction hierarchy** — the seed uses
+   `s_sum[tid] = sum; __syncthreads(); for (stride = nthreads>>1; ...) { ...; __syncthreads(); }`
+   i.e. a shared-memory tree with a barrier **inside** the stride loop
+   (8 barriers per reduction, 16 total for mean+variance).
+   Candidate: warp-level `__shfl_down_sync` for the first 5 levels, then one
+   `__shared__` slot per warp and a single final barrier.
+2. **Block size** — the seed hardcodes `const int threads = 256` in
+   `launch_rownorm`. Candidate space: `{128, 256, 512, 1024}`.
+   Constraint: `threads * elements_per_thread` must cover `hidden` in one
+   pass, otherwise add a grid-stride loop.
+3. **Elements per thread** — the seed does `for (i = tid; i < hidden; i += nthreads)`
+   => `hidden/256` iterations (8 for `hidden=2048`). Candidate: unroll to a
+   fixed `{4, 8, 16}` floats/thread with `float4` loads.
+4. **Vector width** — the seed loads scalars. Use `float4` when
+   `hidden % 4 == 0` and `x + row*hidden` is 16-byte aligned.
+5. **Shared-memory footprint** — the seed allocates
+   `smem = (hidden + 2*threads) * sizeof(float)` = 8 KB for `hidden=2048`.
+   Caching the whole row (`s_row`) is only worth it if the row is re-read;
+   otherwise recompute from global (L2-resident) and drop `s_row`.
+6. **Barrier count** — count `__syncthreads()` calls. Target: exactly one
+   (after the warp-level partials are written). Any barrier inside the
+   per-element loop is a bug.
+7. **Accumulation precision** — for fp16/bf16 inputs accumulate in fp32;
+   for fp32 inputs keep fp32 (do not downcast).
+8. **Numerical stability** — for softmax/logsumexp, keep the max-subtraction
+   pass; never fuse max and sum into one pass without a two-phase scheme.
+
+Report the concrete before -> after values for every knob you touch.
 
 {% include "musa_kernel_optimization.j2" %}

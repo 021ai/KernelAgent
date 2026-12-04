@@ -1,5 +1,24 @@
 Optimize this native MUSA kernel bundle without changing its numerical contract.
 
+## Target hardware
+{% if gpu_specs %}
+- Device: {{ gpu_specs.name }}
+{% if gpu_specs.sm_count %}
+- Multi-processor count: {{ gpu_specs.sm_count }}
+{% elif gpu_specs.multi_processor_count %}
+- Multi-processor count: {{ gpu_specs.multi_processor_count }}
+{% endif %}
+{% if gpu_specs.memory_gb %}
+- Total memory: {{ "%.1f"|format(gpu_specs.memory_gb) }} GB
+{% elif gpu_specs.total_memory %}
+- Total memory: {{ "%.1f"|format(gpu_specs.total_memory / 1073741824) }} GB
+{% endif %}
+{% endif %}
+- Toolchain: mcc (clang-based) with MUSAExtension + BuildExtension
+- Shared-memory budget: keep per-block dynamic shared memory within the device
+  limit; assume <= 48 KB per block unless the kernel is provably
+  occupancy-insensitive.
+
 ## Problem
 {{ problem_description }}
 
@@ -10,16 +29,103 @@ Optimize this native MUSA kernel bundle without changing its numerical contract.
 ## Current bundle
 {{ kernel_code }}
 
+{% if roofline and roofline.bottleneck %}
+## Roofline (measured)
+- Primary bottleneck: {{ roofline.bottleneck | upper }}
+- Compute SOL: {{ "%.1f"|format(roofline.compute_sol_pct) }}%
+- Memory SOL: {{ "%.1f"|format(roofline.memory_sol_pct) }}%
+- Efficiency: {{ "%.1f"|format(roofline.efficiency_pct) }}% (headroom {{ "%.1f"|format(roofline.headroom_pct) }}%)
+- At roofline: {{ "Yes" if roofline.at_roofline else "No" }}
+- Tensor cores: {{ "Active" if roofline.uses_tensor_cores else "Inactive" }}
+{% if roofline.warnings %}
+- Warnings: {{ roofline.warnings | join("; ") }}
+{% endif %}
+
+{% endif %}
 ## Diagnosis
 Category: {{ bottleneck.category }}
 Summary: {{ bottleneck.summary }}
 Reasoning: {{ bottleneck.reasoning }}
-Recommended fix: {{ bottleneck.recommended_fix }}
 
+{% if bottleneck.root_cause and bottleneck.root_cause.cause %}
+**Root cause:** {{ bottleneck.root_cause.cause }}
+{% if bottleneck.root_cause.evidence %}
+Evidence: {% for e in bottleneck.root_cause.evidence %}{{ e.metric }}={{ e.value }}{% if not loop.last %}, {% endif %}{% endfor %}
+
+{% endif %}
+
+{% endif %}
+{% if bottleneck.recommended_fix and bottleneck.recommended_fix.fix %}
+**Recommended fix:** {{ bottleneck.recommended_fix.fix }}
+{% if bottleneck.recommended_fix.rationale %}
+Rationale: {{ bottleneck.recommended_fix.rationale }}
+
+{% endif %}
+
+{% endif %}
 {% if rag_context %}
 ## Relevant prior experience
 {{ rag_context }}
-{% endif %}
 
-Keep computation in kernel.mu and retain the MUSAExtension build. Return the
-complete kernel.py, binding.cpp, kernel.mu, and setup.py as FILE blocks only.
+{% endif %}
+{% if recent_attempts %}
+## Recent attempts (do NOT repeat a direction that already failed)
+{% for attempt in recent_attempts %}
+{{ attempt.format_for_prompt() }}
+{% endfor %}
+
+{% endif %}
+{% if reflexions %}
+## Self-reflection
+{% for reflexion in reflexions %}
+{{ reflexion.format_for_prompt() }}
+{% endfor %}
+
+Guidance for this round:
+{% for r in reflexions %}{% if r.avoid_patterns %}- AVOID: {{ r.avoid_patterns | join("; ") }}
+{% endif %}{% if r.try_patterns %}- PRIORITIZE: {{ r.try_patterns | join("; ") }}
+{% endif %}{% endfor %}
+
+{% endif %}
+{% if error_feedback %}
+## Previous attempt failed
+{{ error_feedback }}
+
+{% endif %}
+## Performance target
+{% if pytorch_baseline_ms %}
+- PyTorch eager baseline: {{ "%.4f"|format(pytorch_baseline_ms) }} ms
+{% endif %}
+{% if current_best_ms %}
+- Current best kernel: {{ "%.4f"|format(current_best_ms) }} ms
+- Target: at least 10% faster (< {{ "%.4f"|format(current_best_ms * 0.9) }} ms)
+{% elif pytorch_baseline_ms %}
+- Target: at least 10% faster than eager (< {{ "%.4f"|format(pytorch_baseline_ms * 0.9) }} ms)
+{% endif %}
+- Preserve the numerical contract (dtype, shape, stride, device, tolerance).
+
+## Hard constraints (MUSA)
+- Keep real computation in `kernel.mu`; `binding.cpp` is binding/dispatch glue only.
+- Never write `<<<grid, block>>>` in `binding.cpp` (host `c++` cannot parse it).
+- Never fetch or pass a MUSA stream; launch on the default stream.
+- Keep every cross-file signature literally identical (declaration / definition /
+  explicit instantiation).
+- Declare dynamic shared memory with ONE concrete type; cast in the body.
+- Do not replace native computation with PyTorch eager operators.
+
+## Output format
+Return the complete `kernel.py`, `binding.cpp`, `kernel.mu`, and `setup.py` as
+FILE blocks only, in that order, with no prose outside the blocks:
+
+FILE: kernel.py
+<full file content>
+
+FILE: binding.cpp
+<full file content>
+
+FILE: kernel.mu
+<full file content>
+
+FILE: setup.py
+<full file content>
+

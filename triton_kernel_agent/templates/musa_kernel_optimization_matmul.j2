@@ -1,5 +1,32 @@
-## Matmul optimization focus
-Use MCU evidence to adjust tile reuse, coalescing, launch geometry, shared
-memory, register pressure, and epilogue fusion.
+## Matmul optimization focus (MUSA)
+
+Work through this checklist in order and state which knobs you changed.
+
+1. **Tile geometry** — `BM/BN/BK` are `#define`d in `kernel.mu`
+   (the seed uses `BM=64, BN=64, BK=32`).
+   Candidate space: `BM in {64, 128}`, `BN in {64, 128}`, `BK in {16, 32, 64}`.
+   Constraint: `(BM*BK + BK*BN) * sizeof(float) <= 48 KB` per block.
+   For 512x512x512 fp32, `BM=BN=128, BK=32` needs 32 KB — legal.
+2. **Thread block shape** — `dim3 block(tx, ty)` must satisfy
+   `tx*ty == THREADS`, `tx*TN == BN`, `ty*TM == BM`.
+   The seed hardcodes `dim3 block(16, 16)` and `tid = ty * 16 + tx`; if you
+   change `THREADS` you must also change the literal `16` in `tid`.
+   Candidate space: `(16,16)`, `(32,8)`, `(8,32)`.
+3. **Register tiling** — `TM x TN` accumulators per thread (seed: `TM=4, TN=4`).
+   Candidate space: `TM in {2,4,8}`, `TN in {2,4,8}`; keep `TM*TN <= 64`
+   to avoid spills.
+4. **Shared-memory double buffering** — prefetch tile `k+1` while computing
+   tile `k`; needs `2 x (BM*BK + BK*BN) * sizeof(float)`.
+5. **Vectorized global loads** — the seed uses scalar `A[gr*K+gc]` with
+   `idx / BK` and `idx % BK` integer division. Replace with `float4` loads
+   when `K % 4 == 0` and the row is 16-byte aligned; this also removes the
+   div/mod from the load loop.
+6. **Bank-conflict padding** — pad `As[BM][BK+1]` / `Bs[BK][BN+1]` when the
+   stride is a multiple of 32 floats (seed strides are 32 and 64 — both
+   conflict-prone).
+7. **Epilogue** — write `C` with `float4` stores; hoist the `r<M && c<N`
+   predicate out of the inner loop when `M % BM == 0 && N % BN == 0`.
+
+Report the concrete before -> after values for every knob you touch.
 
 {% include "musa_kernel_optimization.j2" %}

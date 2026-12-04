@@ -25,7 +25,7 @@ from collections import deque
 from dataclasses import asdict, dataclass, field, fields
 from triton_kernel_agent.experience.evidence import normalize_claims
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from kernel_perf_agent.kernel_opt.diagnose_prompt.judger_prompt import BottleneckResult
 from kernel_perf_agent.kernel_opt.roofline.ncu_roofline import RooflineAnalyzer
@@ -35,8 +35,76 @@ from triton_kernel_agent.worker_util import _write_kernel_file
 from utils.providers.base import BaseProvider
 
 
-def extract_triton_config(kernel_code: str) -> dict[str, Any]:
-    """Extract the launch configuration a kernel actually runs with.
+# ---------------------------------------------------------------------------
+# Kernel launch-configuration extraction
+# ---------------------------------------------------------------------------
+# Every backend spells its tunable parameters differently:
+#
+#   triton  @triton.autotune(configs=[triton.Config({'BLOCK_M': 64}, num_warps=4)])
+#           kernel[grid](x, num_warps=8, num_stages=3)
+#   musa    #define BM 64
+#           const int threads = 256;
+#           dim3 block(16, 16);
+#
+# ``extract_kernel_config`` dispatches on the backend name.  An unknown or
+# empty backend falls back to the Triton parser, which is what every non-MUSA
+# backend emits, so existing behaviour is preserved.
+
+ConfigExtractor = Callable[[str], dict[str, Any]]
+
+# Problem-shape constants describe the workload, not a tuning decision.
+# Recording them would make ``config_changes`` fire on any attempt that merely
+# re-declares the shape (``N: None→512``), which is a false positive rather
+# than a real parameter change.
+_SHAPE_CONSTANTS: frozenset[str] = frozenset(
+    {
+        "M",
+        "N",
+        "K",
+        "ROWS",
+        "COLS",
+        "HIDDEN",
+        "BATCH",
+        "SEQ",
+        "CHANNELS",
+        "TOKENS",
+        "EXPERTS",
+        "INTER",
+        "GROUPS",
+        "HEAD_DIM",
+        "HEIGHT",
+        "WIDTH",
+        "WINDOW",
+        "KERNEL",
+        "OUT_CHANNELS",
+        "EPS",
+    }
+)
+
+# ``#define BM 64`` — integer macros only.  ``#define EPS 1e-5`` is skipped
+# because the value is not a plain integer.
+_MUSA_DEFINE_RE = re.compile(
+    r"^[ \t]*#[ \t]*define[ \t]+([A-Za-z_]\w*)[ \t]+(\d+)[ \t]*$", re.MULTILINE
+)
+
+# ``const int threads = 256;`` / ``constexpr int BLOCK = 128;`` — launch
+# constants declared in the launcher body.
+_MUSA_CONST_INT_RE = re.compile(
+    r"\b(?:const|constexpr)[ \t]+(?:unsigned[ \t]+)?int[ \t]+"
+    r"([A-Za-z_]\w*)[ \t]*=[ \t]*(\d+)[ \t]*;"
+)
+
+# ``dim3 block(16, 16);`` — literal thread-block shapes only.  An expression
+# such as ``dim3 grid((N + BN - 1) / BN, (M + BM - 1) / BM)`` is deliberately
+# not matched: it is derived from the shape, not a tunable parameter.
+_MUSA_DIM3_RE = re.compile(
+    r"\bdim3[ \t]+([A-Za-z_]\w*)[ \t]*\([ \t]*(\d+)[ \t]*,[ \t]*(\d+)"
+    r"(?:[ \t]*,[ \t]*(\d+))?[ \t]*\)"
+)
+
+
+def _extract_triton_config(kernel_code: str) -> dict[str, Any]:
+    """Extract the launch configuration a Triton kernel actually runs with.
 
     Two forms are supported, because generated kernels use both:
 
@@ -85,6 +153,67 @@ def extract_triton_config(kernel_code: str) -> dict[str, Any]:
         config.setdefault(name, int(value))
 
     return config
+
+
+def _extract_musa_config(kernel_code: str) -> dict[str, Any]:
+    """Extract the launch configuration a MUSA C++ extension runs with.
+
+    Three declaration forms are recognised, because generated MUSA kernels
+    use all of them:
+
+    1. ``#define BM 64`` — the tile/thread macros of a hand-tiled kernel.
+    2. ``const int threads = 256;`` — a launch constant declared in the
+       launcher body.
+    3. ``dim3 block(16, 16);`` — a literal thread-block shape.
+
+    Problem-shape constants (``M``/``N``/``K``/``ROWS``/...) are filtered out:
+    they describe the workload, not a tuning decision, so recording them would
+    turn every attempt into a spurious ``config_changes`` entry.
+
+    Returns ``{}`` when the bundle declares no tunable parameter.
+    """
+    config: dict[str, Any] = {}
+
+    for name, value in _MUSA_DEFINE_RE.findall(kernel_code):
+        if name not in _SHAPE_CONSTANTS:
+            config.setdefault(name, int(value))
+
+    for name, value in _MUSA_CONST_INT_RE.findall(kernel_code):
+        if name not in _SHAPE_CONSTANTS:
+            config.setdefault(name, int(value))
+
+    for name, x, y, z in _MUSA_DIM3_RE.findall(kernel_code):
+        config.setdefault(f"{name}_x", int(x))
+        config.setdefault(f"{name}_y", int(y))
+        if z:
+            config.setdefault(f"{name}_z", int(z))
+
+    return config
+
+
+# Backend name -> parser.  A new platform only needs one entry here; the
+# dispatch below never changes.
+_CONFIG_EXTRACTORS: dict[str, ConfigExtractor] = {
+    "triton": _extract_triton_config,
+    "musa": _extract_musa_config,
+}
+
+
+def extract_kernel_config(
+    kernel_code: str, *, kernel_backend: str = ""
+) -> dict[str, Any]:
+    """Extract the launch configuration a kernel actually runs with.
+
+    Dispatches on ``kernel_backend``.  An unknown or empty backend falls back
+    to the Triton parser, which is what every non-MUSA backend emits.
+    """
+    extractor = _CONFIG_EXTRACTORS.get(kernel_backend, _extract_triton_config)
+    return extractor(kernel_code)
+
+
+def extract_triton_config(kernel_code: str) -> dict[str, Any]:
+    """Triton-only entry point, kept for backwards compatibility (A14)."""
+    return _extract_triton_config(kernel_code)
 
 
 @dataclass
@@ -343,6 +472,19 @@ class OptimizationOrchestrator:
             for reflexion_dict in prior_reflexions:
                 self.reflexions.append(Reflexion.from_dict(reflexion_dict))
 
+    def _kernel_backend_name(self) -> str:
+        """Backend name used to pick the config parser.
+
+        Reached through ``verification_worker`` because the orchestrator is not
+        given a backend of its own.  Both hops use ``getattr`` so the
+        ``__new__``-built instances used by tests — which never run
+        ``__init__`` and may not set ``verification_worker`` at all — fall back
+        to the Triton parser instead of raising.
+        """
+        worker = getattr(self, "verification_worker", None)
+        backend = getattr(worker, "_kernel_backend", None)
+        return getattr(backend, "name", "") or ""
+
     def optimize_kernel(
         self,
         kernel_code: str,
@@ -478,7 +620,9 @@ class OptimizationOrchestrator:
             )
 
             # Extract config from current kernel for tracking changes
-            current_config = extract_triton_config(current_kernel)
+            current_config = extract_kernel_config(
+                current_kernel, kernel_backend=self._kernel_backend_name()
+            )
 
             # RAG retrieval
             rag_context = self.experience_context or None
@@ -611,7 +755,9 @@ class OptimizationOrchestrator:
             )
 
             # Complete the attempt with benchmark results
-            new_config = extract_triton_config(optimized_kernel)
+            new_config = extract_kernel_config(
+                optimized_kernel, kernel_backend=self._kernel_backend_name()
+            )
             config_changes = {}
             for key in set(current_config.keys()) | set(new_config.keys()):
                 old_val = current_config.get(key)

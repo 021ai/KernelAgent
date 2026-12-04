@@ -280,6 +280,151 @@ class TestAcceptanceThresholds:
         )["passed"]
 
 
+def _seed_ledger(db_path, rows):
+    """Write ``(family, created_at, config_changes_json)`` rows into a store.
+
+    The store is created through ``SQLiteExperienceStore`` so the schema and
+    migrations are the real ones; the rows are then inserted with named
+    columns, because a positional insert breaks every time a column is added.
+    """
+    import json as _json
+    import sqlite3
+
+    from triton_kernel_agent.experience.store import SQLiteExperienceStore
+
+    SQLiteExperienceStore(db_path)
+    conn = sqlite3.connect(str(db_path))
+    try:
+        for index, (family, created_at, config) in enumerate(rows):
+            workload_id = f"w{index}"
+            run_id = f"r{index}"
+            conn.execute(
+                "INSERT INTO experiment_workloads"
+                " (id, semantic_type, platform, kernel_backend, contract_json,"
+                "  created_at, reference_source)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (workload_id, family, "musa", "musa",
+                 _json.dumps({"direction": "forward"}), created_at, ""),
+            )
+            conn.execute(
+                "INSERT INTO experiment_runs"
+                " (id, workload_id, model, hardware, environment_json,"
+                "  provenance, session_id, created_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (run_id, workload_id, "m", "h", "{}", "p", "", created_at),
+            )
+            conn.execute(
+                "INSERT INTO experiment_attempts"
+                " (id, run_id, parent_id, parent_ref, source_hash, kernel_code,"
+                "  action, config_changes_json, outcome, verified,"
+                "  error_message, created_at, decision_json)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (f"a{index}", run_id, None, "", f"h{index}", "code", "act",
+                 config, "success", 1, "", created_at, "{}"),
+            )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+class TestSinceScoping:
+    """B5-1: acceptance must only count the attempts this run produced.
+
+    Without ``since`` a two-family run reports the families and attempts of
+    every earlier run in the same store, so ``pass_rate`` is computed over the
+    wrong denominator and families that were never run still appear.
+    """
+
+    ROWS = [
+        ("matmul", "2026-11-25T10:00:00+00:00", "{}"),
+        ("sigmoid", "2026-11-25T10:00:01+00:00", "{}"),
+        ("reduction", "2026-12-01T10:00:00+00:00", "{}"),
+        ("matmul", "2026-12-03T11:35:25+00:00", '{"BM": "64→128"}'),
+        ("reduction", "2026-12-03T11:58:38+00:00", '{"THREADS": "256→512"}'),
+    ]
+
+    def _db(self, tmp_path):
+        db_path = tmp_path / "ledger.sqlite3"
+        _seed_ledger(db_path, self.ROWS)
+        return db_path
+
+    def test_no_since_counts_everything(self, tmp_path):
+        stats = b5._attempt_stats(self._db(tmp_path), "musa")
+        assert stats["total"] == 5
+        assert stats["by_family"] == {"matmul": 2, "reduction": 2, "sigmoid": 1}
+
+    def test_since_excludes_history(self, tmp_path):
+        stats = b5._attempt_stats(
+            self._db(tmp_path), "musa", since="2026-12-03T09:19:34+00:00"
+        )
+        assert stats["total"] == 2
+        # ``sigmoid`` was never run on 12-03 and must not be counted.
+        assert stats["by_family"] == {"matmul": 1, "reduction": 1}
+
+    def test_since_in_the_future_counts_nothing(self, tmp_path):
+        stats = b5._attempt_stats(
+            self._db(tmp_path), "musa", since="2099-01-01T00:00:00+00:00"
+        )
+        assert stats["total"] == 0
+        assert stats["by_family"] == {}
+        assert stats["config_changes"] == 0
+
+    def test_since_scopes_config_changes(self, tmp_path):
+        db_path = self._db(tmp_path)
+        assert b5._attempt_stats(db_path, "musa")["config_changes"] == 2
+        assert b5._attempt_stats(
+            db_path, "musa", since="2026-12-03T09:19:34+00:00"
+        )["config_changes"] == 2
+        assert b5._attempt_stats(
+            db_path, "musa", since="2026-12-03T11:50:00+00:00"
+        )["config_changes"] == 1
+
+    def test_since_scopes_claims(self, tmp_path):
+        import sqlite3
+
+        db_path = self._db(tmp_path)
+        conn = sqlite3.connect(str(db_path))
+        try:
+            for index, (created_at, claim_type) in enumerate([
+                ("2026-11-25T10:00:00+00:00", "unclassified"),
+                ("2026-12-03T11:40:00+00:00", "tiling"),
+                ("2026-12-03T11:50:00+00:00", "unclassified"),
+            ]):
+                conn.execute(
+                    "INSERT INTO experiment_claims"
+                    " (id, text, claim_type, predicate, conditions_json, scope,"
+                    "  semantic_type, platform, kernel_backend,"
+                    "  applicable_directions_json, created_at)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (f"c{index}", f"t{index}", claim_type, "p", "{}", "family",
+                     "matmul", "musa", "musa", "[]", created_at),
+                )
+            conn.commit()
+        finally:
+            conn.close()
+
+        assert b5._attempt_stats(db_path, "musa")["claims_total"] == 3
+        scoped = b5._attempt_stats(
+            db_path, "musa", since="2026-12-03T09:19:34+00:00"
+        )
+        assert scoped["claims_total"] == 2
+        assert scoped["claims_classified"] == 1
+
+    def test_acceptance_with_future_since_is_empty_not_an_error(self, tmp_path):
+        result = b5._acceptance(
+            self._db(tmp_path), None, "musa", since="2099-01-01T00:00:00+00:00"
+        )
+        assert result["families"] == 0
+        assert result["attempts"] == 0
+        assert result["pass_rate"] == 0.0
+        assert not result["passed"]
+
+    def test_acceptance_without_since_keeps_old_behaviour(self, tmp_path):
+        result = b5._acceptance(self._db(tmp_path), None, "musa")
+        assert result["families"] == 3
+        assert result["attempts"] == 5
+
+
 class TestProgressRoundTrip:
     def test_missing_progress_is_empty(self, tmp_path):
         progress = b5._load_progress(tmp_path)

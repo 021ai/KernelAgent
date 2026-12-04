@@ -152,8 +152,15 @@ def _table_exists(conn: sqlite3.Connection, name: str) -> bool:
     ).fetchone() is not None
 
 
-def _attempt_stats(db_path: Path, platform: str) -> dict[str, Any]:
-    """Attempt counts overall and per family, straight from the ledger."""
+def _attempt_stats(db_path: Path, platform: str, since: str = "") -> dict[str, Any]:
+    """Attempt counts overall and per family, straight from the ledger.
+
+    ``since`` scopes every count to attempts created at or after that ISO-8601
+    timestamp.  Without it the acceptance metrics are polluted by every earlier
+    run in the same store: a two-family run then reports the families and
+    attempts of all history, so ``pass_rate`` is computed over the wrong
+    denominator and families that were never run this time still show up.
+    """
     stats: dict[str, Any] = {"total": 0, "by_family": {}, "parent_ref_real": 0,
                              "direction_known": 0, "config_changes": 0,
                              "claims_classified": 0, "claims_total": 0}
@@ -168,28 +175,33 @@ def _attempt_stats(db_path: Path, platform: str) -> dict[str, Any]:
             " JOIN experiment_runs r ON r.id = a.run_id"
             " JOIN experiment_workloads w ON w.id = r.workload_id"
         )
+        where = " WHERE w.platform = ?"
+        params: list[Any] = [platform]
+        if since:
+            where += " AND a.created_at >= ?"
+            params.append(since)
         stats["total"] = int(conn.execute(
-            "SELECT COUNT(*)" + base + " WHERE w.platform = ?", (platform,)
+            "SELECT COUNT(*)" + base + where, tuple(params)
         ).fetchone()[0])
         for row in conn.execute(
             "SELECT w.semantic_type AS family, COUNT(*) AS n" + base
-            + " WHERE w.platform = ? GROUP BY w.semantic_type ORDER BY w.semantic_type",
-            (platform,),
+            + where + " GROUP BY w.semantic_type ORDER BY w.semantic_type",
+            tuple(params),
         ):
             stats["by_family"][str(row["family"])] = int(row["n"])
         # A7: parent_ref must be a real ledger attempt id, not a round label.
         stats["parent_ref_real"] = int(conn.execute(
             "SELECT COUNT(*)" + base
-            + " WHERE w.platform = ? AND a.parent_ref IN"
+            + where + " AND a.parent_ref IN"
             " (SELECT id FROM experiment_attempts) AND a.parent_ref <> ''",
-            (platform,),
+            tuple(params),
         ).fetchone()[0])
         # A1: the declared direction must reach the ledger.  It lives inside
         # the workload contract, not in an attempts column, so it has to be
         # read out of the JSON rather than filtered in SQL.
         for row in conn.execute(
-            "SELECT w.contract_json AS contract" + base + " WHERE w.platform = ?",
-            (platform,),
+            "SELECT w.contract_json AS contract" + base + where,
+            tuple(params),
         ):
             try:
                 contract = json.loads(row["contract"] or "{}")
@@ -200,18 +212,28 @@ def _attempt_stats(db_path: Path, platform: str) -> dict[str, Any]:
         # A14: config_changes must be a non-empty object.
         stats["config_changes"] = int(conn.execute(
             "SELECT COUNT(*)" + base
-            + " WHERE w.platform = ? AND a.config_changes_json IS NOT NULL"
+            + where + " AND a.config_changes_json IS NOT NULL"
             " AND TRIM(a.config_changes_json) NOT IN ('', '{}', '[]', 'null')",
-            (platform,),
+            tuple(params),
         ).fetchone()[0])
         # A10: claims must carry a real type, not the 'unclassified' fallback.
+        # Claims are not joined to attempts, so they are scoped by their own
+        # ``created_at`` column.
         if _table_exists(conn, "experiment_claims"):
+            claim_where = ""
+            claim_params: list[Any] = []
+            if since:
+                claim_where = " WHERE created_at >= ?"
+                claim_params.append(since)
             stats["claims_total"] = int(conn.execute(
-                "SELECT COUNT(*) FROM experiment_claims"
+                "SELECT COUNT(*) FROM experiment_claims" + claim_where,
+                tuple(claim_params),
             ).fetchone()[0])
             stats["claims_classified"] = int(conn.execute(
                 "SELECT COUNT(*) FROM experiment_claims"
-                " WHERE claim_type IS NOT NULL AND claim_type <> 'unclassified'"
+                + (claim_where + " AND" if claim_where else " WHERE")
+                + " claim_type IS NOT NULL AND claim_type <> 'unclassified'",
+                tuple(claim_params),
             ).fetchone()[0])
     finally:
         conn.close()
@@ -731,9 +753,15 @@ def _acceptance(
     db_path: Path,
     export_result: Any,
     platform: str,
+    since: str = "",
 ) -> dict[str, Any]:
-    """Re-read the store and the export artifacts; never trust the run's own log."""
-    stats = _attempt_stats(db_path, platform)
+    """Re-read the store and the export artifacts; never trust the run's own log.
+
+    ``since`` scopes the attempt statistics to this run.  Gate-1 certification
+    is deliberately *not* scoped: it is a cumulative asset that stays valid
+    across runs.
+    """
+    stats = _attempt_stats(db_path, platform, since=since)
     gate1 = _gate1_states(db_path)
     certified_gate1 = sum(1 for s in gate1.values() if s == "certified")
 
@@ -796,6 +824,7 @@ def _write_report(out_dir: Path, summary: dict[str, Any]) -> None:
         f"- 生成时间: {summary['generated_at']}",
         f"- 经验库: `{summary['db_path']}`",
         f"- 平台: `{summary['platform']}`",
+        f"- 统计口径: 仅统计 `created_at >= {summary.get('since') or '<全部>'}` 的 attempt",
         f"- 结论: **{'PASS' if summary['acceptance']['passed'] else 'FAIL'}**",
         "",
         "## 验收指标",
@@ -1003,15 +1032,21 @@ def main(argv: list[str] | None = None) -> int:
         records = list(progress["families"].values())
 
     # --- export -------------------------------------------------------------
+    # ``since`` is what keeps the acceptance honest: without it gate 2 and the
+    # attempt statistics below would count every earlier run in the same store.
+    since = progress.get("started_at", "")
     export_result = None
     if not args.skip_export:
         from triton_kernel_agent.experience.export import run_export
 
         LOG.info("export (filter): gate 2 certification + SFT/RL rendering")
+        LOG.info("export (filter): scoped to attempts created since %s",
+                 since or "<all>")
         export_result = run_export(
             db_path,
             out_dir / "export",
             platform=args.platform,
+            since=since,
             require_gate1=not args.skip_gate1,
         )
         LOG.info(
@@ -1023,12 +1058,13 @@ def main(argv: list[str] | None = None) -> int:
         )
 
     # --- acceptance ---------------------------------------------------------
-    acceptance = _acceptance(db_path, export_result, args.platform)
+    acceptance = _acceptance(db_path, export_result, args.platform, since=since)
     summary = {
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "db_path": str(db_path),
         "platform": args.platform,
         "out_dir": str(out_dir),
+        "since": since,
         "plan": {"families": len(families), "rounds": rounds, "workers": workers},
         "families": records,
         "gate1": progress.get("gate1", []),

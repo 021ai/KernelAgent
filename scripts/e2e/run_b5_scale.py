@@ -110,7 +110,7 @@ TOLERANCE_BY_FAMILY: dict[str, dict[str, float]] = {
     "moe": {"rtol": 1e-2, "atol": 1e-1},
 }
 
-LOG = logging.getLogger("b5")
+LOG = logging.getLogger("data-pipeline-transform")
 
 
 # ---------------------------------------------------------------------------
@@ -137,7 +137,7 @@ def _ensure_schema(db_path: Path) -> None:
     from triton_kernel_agent.experience.store import SQLiteExperienceStore
 
     SQLiteExperienceStore(db_path)
-    LOG.info("store ready: %s", db_path)
+    LOG.info("store: schema + gate-1 DDL applied -> %s", db_path)
 
 
 def _connect(db_path: Path) -> sqlite3.Connection:
@@ -264,7 +264,7 @@ def _discover_families(selected: list[str] | None = None) -> list[Family]:
         source = path.read_text(encoding="utf-8")
         name = declared_operator_family(source) or _semantic_type(source)
         if name in {"unknown", ""}:
-            LOG.warning("%s: no family could be resolved, skipping", path.name)
+            LOG.warning("discover: %s has no resolvable family, skipped", path.name)
             continue
         if name in seen:
             # Two files claiming one family would silently halve the family
@@ -562,7 +562,10 @@ def _run_gate1(db_path: Path, out_dir: Path, repeat: int) -> list[dict[str, Any]
                 created_at=f"{created}-{spec.entry_id}",
             )
         except Exception as exc:  # noqa: BLE001 - one entry must not kill gate 1
-            LOG.exception("gate-1 probe %s raised", spec.entry_id)
+            LOG.exception(
+                "gate 1 (verify): probe %s raised, entry recorded as not adopted",
+                spec.entry_id,
+            )
             reports.append({"entry_id": spec.entry_id, "adopt": False,
                             "gain_pct": 0.0,
                             "error": f"{type(exc).__name__}: {exc}"})
@@ -570,7 +573,7 @@ def _run_gate1(db_path: Path, out_dir: Path, repeat: int) -> list[dict[str, Any]
         payload = report.to_dict()
         reports.append(payload)
         LOG.info(
-            "gate-1 %s: adopt=%s gain=%.2f%% a=%s b=%s",
+            "gate 1 (verify): %s adopt=%s gain=%.2f%% correct_a=%s correct_b=%s",
             spec.entry_id, report.adopt, report.gain_pct,
             report.correctness_a, report.correctness_b,
         )
@@ -691,7 +694,10 @@ def _run_family(
         }
         record["status"] = "ok" if result.get("success") else "optimization_failed"
     except Exception as exc:  # noqa: BLE001 - one family must not kill the run
-        LOG.exception("%s: optimization raised", family.name)
+        LOG.exception(
+            "generate: %s optimization raised, family recorded as error",
+            family.name,
+        )
         record["status"] = "error"
         record["error"] = f"{type(exc).__name__}: {exc}"
     record["wall_seconds"] = round(time.perf_counter() - started, 3)
@@ -917,8 +923,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.smoke:
         families = families[:1]
 
-    LOG.info("families (%d): %s", len(families), [f.name for f in families])
-    LOG.info("plan: %d families x %d rounds x %d workers = %d attempts",
+    LOG.info("discover: %d families -> %s", len(families),
+             [f.name for f in families])
+    LOG.info("plan: %d families x %d rounds x %d workers -> %d attempts",
              len(families), rounds, workers, len(families) * rounds * workers)
     LOG.info("store: %s", db_path)
 
@@ -941,8 +948,8 @@ def main(argv: list[str] | None = None) -> int:
             (workdir / "test_kernel.py").write_text(
                 _build_test_code(problem), encoding="utf-8"
             )
-            LOG.info("dry-run: %s -> %s", family.name, problem_file)
-        LOG.info("dry-run complete: %d families materialised under %s",
+            LOG.info("dry-run: materialised %s -> %s", family.name, problem_file)
+        LOG.info("dry-run: %d families materialised under %s",
                  len(families), work_root)
         return 0
 
@@ -950,17 +957,18 @@ def main(argv: list[str] | None = None) -> int:
 
     # --- gate 1 -------------------------------------------------------------
     if not args.skip_gate1:
-        LOG.info("gate 1: probing %d mechanism entries", len(_probe_entries()))
+        LOG.info("gate 1 (verify): probing %d mechanism entries",
+                 len(_probe_entries()))
         progress["gate1"] = _run_gate1(db_path, out_dir, args.probe_repeat)
         _save_progress(out_dir, progress)
         certified = sum(
             1 for s in _gate1_states(db_path).values() if s == "certified"
         )
-        LOG.info("gate 1: %d certified entries in the store", certified)
+        LOG.info("gate 1 (verify): %d entries certified in store", certified)
         if certified < MIN_GATE1_CERTIFIED:
             LOG.warning(
-                "gate 1 has only %d certified entries (< %d); gate 2 will reject "
-                "every attempt with entry_not_certified",
+                "gate 1 (verify): only %d certified (< %d); gate 2 will reject "
+                "every attempt as entry_not_certified",
                 certified, MIN_GATE1_CERTIFIED,
             )
 
@@ -970,11 +978,11 @@ def main(argv: list[str] | None = None) -> int:
         for index, family in enumerate(families, start=1):
             done = progress["families"].get(family.name, {})
             if args.resume and done.get("status") in {"ok", "optimization_failed"}:
-                LOG.info("[%d/%d] %s: already done (%s), skipping",
+                LOG.info("generate [%d/%d] %s: already %s, skipped",
                          index, len(families), family.name, done.get("status"))
                 records.append(done)
                 continue
-            LOG.info("[%d/%d] %s: seed + %d rounds x %d workers",
+            LOG.info("generate [%d/%d] %s: seed + %d rounds x %d workers",
                      index, len(families), family.name, rounds, workers)
             record = _run_family(
                 family,
@@ -988,7 +996,7 @@ def main(argv: list[str] | None = None) -> int:
             records.append(record)
             progress["families"][family.name] = record
             _save_progress(out_dir, progress)
-            LOG.info("[%d/%d] %s: %s in %.1fs",
+            LOG.info("generate [%d/%d] %s: %s in %.1fs",
                      index, len(families), family.name, record["status"],
                      record.get("wall_seconds", 0.0))
     else:
@@ -999,7 +1007,7 @@ def main(argv: list[str] | None = None) -> int:
     if not args.skip_export:
         from triton_kernel_agent.experience.export import run_export
 
-        LOG.info("export: gate 2 + SFT/RL rendering")
+        LOG.info("export (filter): gate 2 certification + SFT/RL rendering")
         export_result = run_export(
             db_path,
             out_dir / "export",
@@ -1007,7 +1015,7 @@ def main(argv: list[str] | None = None) -> int:
             require_gate1=not args.skip_gate1,
         )
         LOG.info(
-            "export: sft=%d rl=%d certified=%d/%d purity=%.3f ok=%s",
+            "export (filter): sft=%d rl=%d certified=%d/%d purity=%.3f ok=%s",
             export_result.sft_rows, export_result.rl_rows,
             export_result.certify_report.get("certified", 0),
             export_result.certify_report.get("total_attempts", 0),

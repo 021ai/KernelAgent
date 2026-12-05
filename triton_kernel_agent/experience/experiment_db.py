@@ -122,8 +122,36 @@ def _migrate(connection: sqlite3.Connection) -> None:
         )
 
 
+def _finite_json(value: Any) -> Any:
+    """Recursively replace non-finite floats with their string spelling.
+
+    ``json.dumps`` emits the bare tokens ``NaN``/``Infinity``/``-Infinity`` for
+    non-finite floats.  Python's own decoder accepts them, but they are *not*
+    part of RFC 8259, and SQLite's ``json_valid()`` rejects them.  Because
+    ``experience_cases`` is a view that calls ``json_extract`` on
+    ``environment_json``, a single such row makes the whole view unreadable and
+    every retrieval raises ``sqlite3.OperationalError: malformed JSON``.
+
+    The realistic source is a traced graph: ``aten::masked_fill`` records its
+    ``-inf`` fill value as a scalar argument, so any attention problem that
+    masks with ``-inf`` poisons its own run record.  ``default=str`` does not
+    help here because ``float`` is already serialisable -- it never reaches the
+    fallback.  Converting to the string ``"-Infinity"`` keeps the value
+    inspectable while staying valid JSON.
+    """
+    if isinstance(value, float):
+        return value if math.isfinite(value) else repr(value)
+    if isinstance(value, dict):
+        return {key: _finite_json(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_finite_json(item) for item in value]
+    return value
+
+
 def _json(value: Any) -> str:
-    return json.dumps(value, ensure_ascii=False, sort_keys=True, default=str)
+    return json.dumps(
+        _finite_json(value), ensure_ascii=False, sort_keys=True, default=str
+    )
 
 
 def _now() -> str:

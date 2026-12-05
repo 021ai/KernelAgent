@@ -49,6 +49,59 @@ def test_nonempty_unsupported_database_is_not_modified(tmp_path, version):
         assert connection.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall() == [("original",)]
 
 
+def test_non_finite_floats_are_serialised_as_valid_json(tmp_path):
+    """A traced ``-inf`` fill value must not poison the whole case view.
+
+    ``aten::masked_fill`` records its fill scalar in the graph, so any attention
+    problem that masks with ``-inf`` writes ``-Infinity`` into
+    ``environment_json``.  Python's decoder accepts that token but SQLite's
+    ``json_valid()`` does not, and because ``experience_cases`` is a view that
+    calls ``json_extract`` on the column, one such row makes every retrieval
+    raise ``sqlite3.OperationalError: malformed JSON``.
+    """
+    from triton_kernel_agent.experience.experiment_db import _json
+
+    encoded = _json({
+        "graph": {"args": [{"node": 5}, {"node": 8}, float("-inf")]},
+        "nested": [float("nan"), {"deep": float("inf")}],
+        "finite": 1.5,
+    })
+    # The bare tokens are what SQLite rejects; they must not appear.
+    assert "Infinity" not in encoded
+    assert "NaN" not in encoded
+    with sqlite3.connect(":memory:") as connection:
+        assert connection.execute("SELECT json_valid(?)", (encoded,)).fetchone()[0] == 1
+    restored = json.loads(encoded)
+    assert restored["graph"]["args"][2] == "-inf"
+    assert restored["nested"][0] == "nan"
+    assert restored["nested"][1]["deep"] == "inf"
+    assert restored["finite"] == 1.5
+
+
+def test_a_masked_fill_run_keeps_the_case_view_readable(tmp_path):
+    """End-to-end guard: the view must stay queryable after such a run."""
+    store = SQLiteExperienceStore(tmp_path / "memory.sqlite3")
+    from triton_kernel_agent.experience import OperatorSignature
+    signature = OperatorSignature(
+        "causal_attention", tokens=("masked_fill",), digest="digest",
+        graph_version="graph-v1", graph_digest="graph-digest",
+        graph_nodes=({"id": "0", "target": "aten.masked_fill.Scalar"},),
+        graph_tensor_specs={"0": {"shape": [8], "stride": [1], "dtype": "float32"}},
+        interface={"inputs": [{"shape": [8], "stride": [1], "dtype": "float32"}]},
+    )
+    record = ExperienceRecord(
+        signature, "musa", "musa", "generated", "masked", True,
+        direction="forward", profiler_metrics={"fill": float("-inf")},
+    )
+    store.add_online(record, session_id="one")
+    with store._connect() as connection:
+        assert connection.execute(
+            "SELECT COUNT(*) FROM experiment_runs "
+            "WHERE json_valid(environment_json) = 0"
+        ).fetchone()[0] == 0
+        assert connection.execute("SELECT COUNT(*) FROM experience_cases").fetchone()[0] == 1
+
+
 def test_ledger_projection_preserves_complete_graph_context_and_duplicate_sources(tmp_path):
     from dataclasses import replace
     from triton_kernel_agent.experience import OperatorSignature

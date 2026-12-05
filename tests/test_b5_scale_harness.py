@@ -83,6 +83,53 @@ class TestDeclaredOperatorFamily:
         assert signature.semantic_type == "softmax"
         assert signature.semantic_type != "attention"
 
+    def test_expansion_families_are_declarable(self):
+        # The problem set grew past the keyword tuple on purpose: a declaration
+        # is an explicit statement of intent, so it must not be limited to the
+        # names ``_semantic_type`` happens to scan for.  Without this the new
+        # files fall back to the scan and every one of them collapses onto
+        # ``softmax`` (their docstrings mention it), which makes
+        # ``_discover_families`` raise on a duplicate.
+        for family in ("gelu", "rope", "bmm", "cumsum", "argmax", "avg_pool",
+                       "embedding", "cross_entropy", "log_softmax",
+                       "causal_attention", "conv_transpose",
+                       "softmax_backward", "layernorm_backward",
+                       "rmsnorm_backward"):
+            source = f'KERNELAGENT_OPERATOR_FAMILY = "{family}"\n'
+            assert declared_operator_family(source) == family
+
+    def test_declarable_set_is_a_superset_of_the_keyword_scan(self):
+        # Every name the scan can produce must stay declarable, otherwise a
+        # problem file could not pin the family the scan already infers.
+        from triton_kernel_agent.experience.signature import (
+            _DECLARABLE_FAMILIES,
+            _OPERATOR_KEYWORDS,
+        )
+
+        assert set(_OPERATOR_KEYWORDS) <= _DECLARABLE_FAMILIES
+
+    def test_unknown_name_still_rejected_after_the_expansion(self):
+        # Widening the declarable set must not turn it into "accept anything":
+        # a typo would invent a family no other component knows about.
+        source = 'KERNELAGENT_OPERATOR_FAMILY = "definitely_not_a_family"\n'
+        assert declared_operator_family(source) is None
+
+    def test_declared_name_may_contain_digits(self):
+        # ``conv1d``/``conv2d`` are real family names, but a letters-only
+        # character class silently fails to match them.  The declaration is
+        # then dropped and the caller falls back to the keyword scan, which
+        # classifies the file as whatever its docstring happens to mention --
+        # the exact misclassification the declaration exists to prevent.
+        for family in ("conv1d", "conv2d", "conv3d"):
+            source = f'KERNELAGENT_OPERATOR_FAMILY = "{family}"\n'
+            assert declared_operator_family(source) == family
+
+    def test_digit_bearing_name_still_validated_against_the_set(self):
+        # Allowing digits must not weaken the whitelist: a digit-bearing typo
+        # is still rejected.
+        source = 'KERNELAGENT_OPERATOR_FAMILY = "conv9d"\n'
+        assert declared_operator_family(source) is None
+
 
 class TestDiscoverFamilies:
     def test_discovers_every_problem_file(self):
@@ -158,6 +205,34 @@ class TestTolerancePolicy:
     def test_elementwise_families_keep_the_dtype_default(self):
         for family in ("elementwise", "softmax", "layernorm", "rmsnorm",
                        "reduction", "pooling", "transpose"):
+            assert family not in b5.TOLERANCE_BY_FAMILY
+
+    def test_expansion_families_that_accumulate_are_widened(self):
+        # These references chain exp/log/erf/cos or reduce over a long axis, so
+        # the fp32 result on MUSA is itself only accurate to ~1e-2 relative and
+        # the 1e-3 dtype default would reject a correct kernel.
+        for family in ("bmm", "causal_attention", "conv_transpose",
+                       "cross_entropy", "log_softmax", "softmax_backward",
+                       "layernorm_backward", "rmsnorm_backward", "rope",
+                       "cumsum"):
+            assert family in b5.TOLERANCE_BY_FAMILY
+
+    def test_pure_elementwise_expansion_families_keep_the_default(self):
+        # ``gelu``/``argmax``/``avg_pool``/``embedding`` are pointwise, an index
+        # reduction, a short window mean and a pure gather: none of them
+        # accumulates, so widening their gate would only hide a wrong kernel.
+        for family in ("gelu", "argmax", "avg_pool", "embedding"):
+            assert family not in b5.TOLERANCE_BY_FAMILY
+
+    def test_second_wave_tolerance_split(self):
+        # ``conv1d``/``gelu_backward``/``topk`` accumulate or compare values a
+        # kernel may legitimately produce in a different order, so they need
+        # the widened gate.  The pointwise and pure-copy families must not get
+        # it, otherwise a wrong kernel could pass.
+        for family in ("conv1d", "gelu_backward", "topk"):
+            assert family in b5.TOLERANCE_BY_FAMILY
+        for family in ("silu", "sigmoid", "tanh", "max_pool",
+                       "index_select", "scatter_add"):
             assert family not in b5.TOLERANCE_BY_FAMILY
 
     def test_apply_tolerance_sets_and_clears(self, monkeypatch):

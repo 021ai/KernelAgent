@@ -128,6 +128,31 @@ TOLERANCE_BY_FAMILY: dict[str, dict[str, float]] = {
     "convolution": {"rtol": 1e-2, "atol": 1e-1},
     "attention": {"rtol": 1e-2, "atol": 1e-1},
     "moe": {"rtol": 1e-2, "atol": 1e-1},
+    # --- expansion families (2026-12-05) -------------------------------------
+    # Same reasoning as above: these references accumulate over a long
+    # reduction or chain transcendental functions, so the fp32 result on MUSA
+    # is itself only accurate to ~1e-2 relative.  A pure elementwise family
+    # (``gelu`` is the only borderline case) stays out of this table so a
+    # wrong kernel cannot slip through a widened gate.
+    "bmm": {"rtol": 1e-2, "atol": 1e-1},
+    "causal_attention": {"rtol": 1e-2, "atol": 1e-1},
+    "conv_transpose": {"rtol": 1e-2, "atol": 1e-1},
+    "cross_entropy": {"rtol": 1e-2, "atol": 1e-1},
+    "log_softmax": {"rtol": 1e-2, "atol": 1e-1},
+    "softmax_backward": {"rtol": 1e-2, "atol": 1e-1},
+    "layernorm_backward": {"rtol": 1e-2, "atol": 1e-1},
+    "rmsnorm_backward": {"rtol": 1e-2, "atol": 1e-1},
+    "rope": {"rtol": 1e-2, "atol": 1e-1},
+    "cumsum": {"rtol": 1e-2, "atol": 1e-1},
+    # --- second expansion wave (2026-12-05) ----------------------------------
+    # ``conv1d`` accumulates over CHANNELS * KERNEL terms, ``gelu_backward``
+    # chains erf/exp, and ``topk`` compares values that a kernel may produce in
+    # a different but equally valid order.  ``silu``/``sigmoid``/``tanh`` are
+    # pointwise and stay at the dtype default, as does ``max_pool`` (max is
+    # order-independent) and ``index_select``/``scatter_add`` (pure copies).
+    "conv1d": {"rtol": 1e-2, "atol": 1e-1},
+    "gelu_backward": {"rtol": 1e-2, "atol": 1e-1},
+    "topk": {"rtol": 1e-2, "atol": 1e-1},
 }
 
 LOG = logging.getLogger("data-pipeline-transform")

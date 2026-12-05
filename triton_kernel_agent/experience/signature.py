@@ -32,8 +32,13 @@ def declared_operator_family(source: str) -> str | None:
     direction.  The declaration is validated against the known keyword set so
     a typo cannot silently invent a new family.
     """
+    # The name may contain digits (``conv1d``, ``conv2d``, ``topk2``), so the
+    # character class has to allow them after the first character.  A
+    # letters-only class silently fails to match ``conv1d`` and the caller then
+    # falls back to the keyword scan, which is exactly the misclassification
+    # this declaration exists to prevent.
     match = re.search(
-        r'(?m)^KERNELAGENT_OPERATOR_FAMILY\s*=\s*["\']([A-Za-z_]+)["\']',
+        r'(?m)^KERNELAGENT_OPERATOR_FAMILY\s*=\s*["\']([A-Za-z_][A-Za-z0-9_]*)["\']',
         source,
     )
     if not match:
@@ -47,7 +52,7 @@ def declared_operator_family(source: str) -> str | None:
         "pool": "pooling",
     }
     declared = aliases.get(declared, declared)
-    if declared not in _OPERATOR_KEYWORDS and declared not in aliases.values():
+    if declared not in _DECLARABLE_FAMILIES:
         return None
     return declared
 
@@ -82,6 +87,56 @@ _OPERATOR_KEYWORDS = (
     "transpose",
     "elementwise",
 )
+
+# Families a problem file may *declare* via ``KERNELAGENT_OPERATOR_FAMILY``.
+#
+# This is deliberately a superset of ``_OPERATOR_KEYWORDS``.  The keyword tuple
+# drives ``_semantic_type``'s first-match scan, so appending to it would change
+# how existing references are classified (``softmax`` precedes ``matmul``, and
+# every later keyword loses to every earlier one).  A declaration, by contrast,
+# is an explicit statement of intent and needs no scan order at all: it only
+# has to be a name the rest of the system can handle.  Keeping the two sets
+# separate lets the problem set grow without perturbing the fallback scan.
+#
+# Every name here must be safe for the downstream consumers:
+#   * ``prompt_manager._template_family`` falls back to the generic template
+#     when no ``musa_kernel_*_<family>.j2`` exists, so a new name is fine.
+#   * ``run_b5_scale.TOLERANCE_BY_FAMILY`` is a lookup with a default, so a
+#     missing entry means "dtype default", not a crash.
+_DECLARABLE_FAMILIES = frozenset(_OPERATOR_KEYWORDS) | {
+    # forward-only elementwise / reduction variants
+    "gelu",
+    "silu",
+    "sigmoid",
+    "tanh",
+    "log_softmax",
+    "cross_entropy",
+    "cumsum",
+    "argmax",
+    "topk",
+    # gather / scatter / layout
+    "embedding",
+    "index_select",
+    "scatter_add",
+    "rope",
+    # attention variants
+    "causal_attention",
+    # convolution variants
+    "conv_transpose",
+    "conv1d",
+    "conv2d",
+    "conv3d",
+    # batched / grouped matmul
+    "bmm",
+    # pooling variants
+    "avg_pool",
+    "max_pool",
+    # backward passes
+    "softmax_backward",
+    "layernorm_backward",
+    "rmsnorm_backward",
+    "gelu_backward",
+}
 _IGNORED_TOKENS = {
     "torch",
     "return",

@@ -50,6 +50,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--heldout-families", default="",
                     help="comma-separated held-out operator families")
     ap.add_argument("--heldout-label", default="heldout", help="label for the held-out set")
+    ap.add_argument("--allow-empty-heldout", action="store_true",
+                    help="explicitly allow an empty heldout declaration "
+                         "(disables the leakage audit; recorded in the report)")
     ap.add_argument("--group-size", type=int, default=8, help="RL group size (GRPO n)")
     ap.add_argument("--reward-endpoint", default="http://localhost:8765/reward",
                     help="reward microservice endpoint recorded in reward_spec")
@@ -68,6 +71,14 @@ def main(argv: list[str] | None = None) -> int:
         families=_split(args.heldout_families),
         label=args.heldout_label,
     )
+    # D2: an empty spec makes check_leakage a no-op, so ``leaks == 0`` would
+    # prove nothing.  Require an explicit opt-out instead of a silent default.
+    if not heldout.declared and not args.allow_empty_heldout:
+        ap.error(
+            "refusing to export without a heldout declaration: pass "
+            "--heldout-families/--heldout-digests, or --allow-empty-heldout "
+            "to explicitly disable the leakage audit"
+        )
     result = run_export(
         db_path,
         Path(args.out).resolve(),

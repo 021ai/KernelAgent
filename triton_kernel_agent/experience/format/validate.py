@@ -85,12 +85,27 @@ def _validate_rl_row(row: dict[str, Any], lineno: int) -> list[str]:
         if key not in row:
             errs.append(f"{prefix}: missing key '{key}'")
     prompt = row.get("prompt", {})
+    meta = row.get("meta")
     if not isinstance(prompt, dict) or "contract" not in prompt or "parent_kernel" not in prompt:
         errs.append(f"{prefix}: prompt must contain contract + parent_kernel")
+    else:
+        # D1: key presence is not enough.  An empty ``parent_kernel`` gives the
+        # reward service nothing to compile or time, so every rollout scores
+        # the penalty and the GRPO group advantage is identically zero.  Such
+        # a row is only acceptable when it is explicitly labelled as a
+        # fallback baseline, which is what ``meta.parent_source`` records.
+        parent_kernel = prompt.get("parent_kernel") or ""
+        parent_source = ""
+        if isinstance(meta, dict):
+            parent_source = meta.get("parent_source") or ""
+        if not str(parent_kernel).strip() and parent_source != "seed_fallback":
+            errs.append(
+                f"{prefix}: empty parent_kernel without a labelled fallback "
+                f"(meta.parent_source={parent_source!r})"
+            )
     rs = row.get("reward_spec", {})
     if not isinstance(rs, dict) or "endpoint" not in rs:
         errs.append(f"{prefix}: reward_spec must contain endpoint")
-    meta = row.get("meta")
     if not isinstance(meta, dict):
         errs.append(f"{prefix}: missing or invalid 'meta'")
     else:

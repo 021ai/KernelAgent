@@ -172,6 +172,22 @@ def install_tolerance_pin():
     return _PIN_ORIGINALS
 
 
+def _reducible(tensor):
+    """A view of ``tensor`` that muDNN can actually reduce.
+
+    muDNN's ``Reduce`` supports ``float64/float32/half/bfloat16/int32/int64``
+    only.  ``int16`` (and ``uint8`` for ``abs``) raise
+    ``NOT_SUPPORTED in Reduce::Run``, so the zero/abs checks below would fail
+    on a perfectly valid operator -- ``ew01_copy_last_contiguous_i16`` is a
+    268M-element ``int16`` copy.  Widening to ``int64`` is lossless for every
+    integer width and is the cheapest supported path.
+    """
+    import torch
+    if tensor.dtype in (torch.int8, torch.int16, torch.uint8):
+        return tensor.to(torch.int64)
+    return tensor
+
+
 def is_all_zero(value):
     """True when every tensor in ``value`` is entirely zero (int32-safe, chunked)."""
     import torch
@@ -184,27 +200,56 @@ def is_all_zero(value):
         if tensor.is_floating_point() or tensor.is_complex():
             if chunk_max(tensor) != 0.0:
                 return False
-        elif bool(tensor.any().item()):
+        elif bool(_reducible(tensor).any().item()):
             return False
     return True
 
 
 def split_rows(tensor, count):
-    """Split dim 0 of ``tensor`` into ``count`` near-equal row ranges."""
+    """Split dim 0 of ``tensor`` into ``count`` near-equal row ranges.
+
+    A 0-dim tensor (``torch.sum(...)`` over everything) has no dim 0 to split,
+    so it is returned whole.  Without this branch ``tensor.shape[0]`` raised
+    ``IndexError: tuple index out of range`` from ``chunk_max``, which
+    ``verify_cases`` calls on every reference output for its all-zero sanity
+    check -- so a scalar-output operator could not be verified at all.
+    """
+    if tensor.dim() == 0:
+        return [slice(None)]
     rows = tensor.shape[0]
     step = max(1, math.ceil(rows / max(1, count)))
     return [slice(start, min(start + step, rows)) for start in range(0, rows, step)]
 
 
 def chunk_max(tensor):
-    """max(|x|) evaluated slice-wise along dim 0 (int32-safe); 0.0 for empty tensors."""
+    """max(|x|) evaluated slice-wise along dim 0 (int32-safe); 0.0 for empty tensors.
+
+    ``torch.abs`` has no ``bool`` kernel, so a boolean tensor is reduced through
+    its truth value instead: ``|True| == 1`` and ``|False| == 0``.  Without this
+    branch every boolean-output case (comparison masks, ``isnan``/``isinf``
+    predicates, boolean fills) raised ``RuntimeError: "abs_cpu" not implemented
+    for 'Bool'`` from ``verify_cases``' reference-sanity check, before any
+    comparison could run -- so those operators could not be verified at all.
+
+    ``int16``/``int8``/``uint8`` are widened first: muDNN's ``Reduce`` rejects
+    them outright (see ``_reducible``), which broke the 268M-element ``int16``
+    copy case.
+    """
     import torch
     best = 0.0
     if tensor.numel():
-        for sl in split_rows(tensor, max(1, math.ceil(tensor.numel() / INT32_LIMIT))):
-            part = tensor[sl]
+        # A 0-dim tensor cannot be indexed with ``[:]`` at all ("Dimension
+        # specified as 0 but tensor has no dimensions"), so it is reduced whole.
+        parts = [tensor] if tensor.dim() == 0 else [
+            tensor[sl] for sl in split_rows(
+                tensor, max(1, math.ceil(tensor.numel() / INT32_LIMIT)))
+        ]
+        for part in parts:
             if part.numel():
-                best = max(best, float(part.abs().max().item()))
+                if part.dtype == torch.bool:
+                    best = max(best, 1.0 if bool(part.any().item()) else 0.0)
+                else:
+                    best = max(best, float(_reducible(part).abs().max().item()))
     return best
 
 
@@ -228,13 +273,26 @@ def reference_slices(model, inputs, budget=INT32_LIMIT):
     probe_model.eval()
 
     def probe(rows):
-        sliced = [t[0:rows] if torch.is_tensor(t) and t.dim() > 0 and t.shape[0] == lead.shape[0] else t
+        # ``.clone()`` is load-bearing: the probe runs the *reference* model on
+        # slices of the caller's inputs, and an in-place operator (RoPE on
+        # ``q[..., k_dim:]``, ``fill_``, ``zero_``, ``index_add_``) would write
+        # through the view and corrupt the inputs the real reference is then
+        # evaluated on.  Cloning one or two rows is free and keeps the probe
+        # side-effect free.
+        sliced = [t[0:rows].clone() if torch.is_tensor(t) and t.dim() > 0 and t.shape[0] == lead.shape[0] else t
                   for t in inputs]
         with torch.no_grad():
             return probe_model(*sliced)
 
     try:
         probe_out = probe(1)
+        # A 0-dim output (``torch.sum(...)`` over the whole tensor) has no
+        # leading dimension to slice and nothing for ``concat_outputs`` to
+        # concatenate, so reading ``shape[0]`` below would raise
+        # ``IndexError: tuple index out of range``.  Scalars keep the
+        # single-slice path.
+        if any(t.dim() == 0 for t in tensors(probe_out)):
+            return [slice(None)]
         # A second probe tells an output that grows with inputs[0] rows apart from
         # one whose row count is fixed by another input. moe_unpermute_mask
         # returns row_id_map.shape[1] rows regardless of the activation rows, so

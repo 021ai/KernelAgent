@@ -1084,8 +1084,16 @@ class OptimizationManager:
             )
             # The strategy names this program ``r{round}_w{worker}``; record the
             # mapping so the next round's ``parent_ref`` resolves to this row.
+            #
+            # D1: ``attempt["round_num"]`` is the *worker-internal* round, which
+            # is always 1 because workers run with ``max_opt_rounds=1``.  Using
+            # it as the map key collapses every round onto ``r1_w0`` and makes
+            # ``parent_ref`` unresolvable from round 3 onwards.  The strategy
+            # names programs with the *manager* round, so that is the key the
+            # lookup side (``result["parent_id"]``) actually uses.
             self._lineage_map()[
-                f"r{attempt.get('round_num')}_w{attempt.get('worker_id', 0)}"
+                f"r{result.get('manager_round', attempt.get('round_num'))}"
+                f"_w{result.get('worker_id', attempt.get('worker_id', 0))}"
             ] = attempt_id
 
     def _lineage_map(self) -> dict[str, str]:
@@ -1260,6 +1268,15 @@ class OptimizationManager:
                 )
                 if r.get("traceback"):
                     self.logger.debug(f"Traceback:\n{r.get('traceback')}")
+
+        # D1: the worker result dicts carry the *worker-internal* round (always
+        # 1, because workers run with ``max_opt_rounds=1``).  The strategy names
+        # programs with the *manager* round, so stamp it here — in the parent
+        # process — instead of threading a new argument through the
+        # ``_nvidia_worker_process`` positional tuple.  ``setdefault`` keeps a
+        # runner-supplied value if one ever appears.
+        for result in results:
+            result.setdefault("manager_round", round_num)
 
         return results
 

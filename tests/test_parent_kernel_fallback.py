@@ -23,6 +23,7 @@ from pathlib import Path
 import pytest
 
 from triton_kernel_agent.experience.experiment_db import SCHEMA
+from triton_kernel_agent.experience.export.audit import HeldoutSpec
 from triton_kernel_agent.experience.export.pipeline import (
     _load_context,
     _parent_kernel,
@@ -30,6 +31,11 @@ from triton_kernel_agent.experience.export.pipeline import (
     _session_index,
     run_export,
 )
+
+
+# D2: an export without a heldout declaration is rejected by design, so every
+# call here names a held-out family that no fixture sample belongs to.
+HELDOUT = HeldoutSpec(families=("__not_in_fixture__",), label="test_holdout")
 
 
 CONTRACT = {"operator_signature": {"digest": "digest-abc"}}
@@ -165,7 +171,7 @@ def test_seed_fallback_empty_when_session_has_no_kernel(tmp_path):
         {"id": "a0", "parent_ref": "", "kernel_code": ""},
         {"id": "a1", "parent_ref": "a0", "kernel_code": ""},
     ])
-    result = run_export(db, tmp_path / "out")
+    result = run_export(db, tmp_path / "out", heldout=HELDOUT)
 
     assert result.certified_ids == ["a0"]
     assert result.rl_rows == 0
@@ -187,7 +193,7 @@ def test_parent_ref_takes_precedence_over_seed(tmp_path):
     assert _parent_kernel(context, context["a2"]) == "def k1(): pass"
     assert _seed_kernel(context, context["a2"], index, "a2") == "def k0(): pass"
 
-    result = run_export(db, tmp_path / "out")
+    result = run_export(db, tmp_path / "out", heldout=HELDOUT)
     rows = {
         json.loads(line)["meta"]["birth_cell"]["attempt_id"]: json.loads(line)
         for line in result.rl_path.read_text(encoding="utf-8").splitlines() if line
@@ -207,7 +213,7 @@ def test_seed_fallback_is_labelled_in_the_row(tmp_path):
         {"id": "a4", "parent_ref": "", "kernel_code": "def k4(): pass"},
         {"id": "a5", "parent_ref": "a4", "kernel_code": "def k5(): pass"},
     ])
-    result = run_export(db, tmp_path / "out")
+    result = run_export(db, tmp_path / "out", heldout=HELDOUT)
     rows = {
         json.loads(line)["meta"]["birth_cell"]["attempt_id"]: json.loads(line)
         for line in result.rl_path.read_text(encoding="utf-8").splitlines() if line

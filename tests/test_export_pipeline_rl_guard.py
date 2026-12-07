@@ -25,11 +25,17 @@ from pathlib import Path
 import pytest
 
 from triton_kernel_agent.experience.experiment_db import SCHEMA
+from triton_kernel_agent.experience.export.audit import HeldoutSpec
 from triton_kernel_agent.experience.export.pipeline import (
     RL_FILENAME,
     SFT_FILENAME,
     run_export,
 )
+
+
+# D2: an export without a heldout declaration is rejected by design, so every
+# call here names a held-out family that no fixture sample belongs to.
+HELDOUT = HeldoutSpec(families=("__not_in_fixture__",), label="test_holdout")
 
 
 # --------------------------------------------------------------------------- #
@@ -128,7 +134,7 @@ def test_rl_skipped_when_no_parent(tmp_path):
         {"id": "a0", "parent_ref": "", "kernel_code": "def k0(): pass"},
         {"id": "a1", "parent_ref": "a0", "kernel_code": "def k1(): pass"},
     ])
-    result = run_export(db, tmp_path / "out")
+    result = run_export(db, tmp_path / "out", heldout=HELDOUT)
 
     assert result.certified_ids == ["a0"]
     assert result.rl_rows == 0
@@ -144,7 +150,7 @@ def test_rl_emitted_when_parent_present(tmp_path):
         {"id": "a1", "parent_ref": "a0", "kernel_code": "def k1(): pass"},
         {"id": "a2", "parent_ref": "a1", "kernel_code": "def k2(): pass"},
     ])
-    result = run_export(db, tmp_path / "out")
+    result = run_export(db, tmp_path / "out", heldout=HELDOUT)
 
     rows = _read_jsonl(result.rl_path)
     assert result.certified_ids == ["a0", "a1"]
@@ -164,7 +170,7 @@ def test_rl_rows_plus_skipped_equals_certified(tmp_path):
         {"id": "a2", "parent_ref": "a1", "kernel_code": "def k2(): pass"},
         {"id": "a3", "parent_ref": "a2", "kernel_code": "def k3(): pass"},
     ])
-    result = run_export(db, tmp_path / "out")
+    result = run_export(db, tmp_path / "out", heldout=HELDOUT)
 
     assert result.rl_rows + result.rl_skipped == len(result.certified_ids)
     assert result.rl_rows == len(_read_jsonl(result.rl_path))
@@ -177,7 +183,7 @@ def test_report_records_rl_skipped_and_parent_source(tmp_path):
         {"id": "a1", "parent_ref": "a0", "kernel_code": "def k1(): pass"},
         {"id": "a2", "parent_ref": "a1", "kernel_code": "def k2(): pass"},
     ])
-    result = run_export(db, tmp_path / "out")
+    result = run_export(db, tmp_path / "out", heldout=HELDOUT)
     report = json.loads(result.report_path.read_text(encoding="utf-8"))
 
     assert report["rl_rows"] == 1
@@ -191,7 +197,7 @@ def test_export_still_writes_sft_rows_when_rl_is_skipped(tmp_path):
         {"id": "a0", "parent_ref": "", "kernel_code": "def k0(): pass"},
         {"id": "a1", "parent_ref": "a0", "kernel_code": "def k1(): pass"},
     ])
-    result = run_export(db, tmp_path / "out")
+    result = run_export(db, tmp_path / "out", heldout=HELDOUT)
 
     assert result.rl_skipped == 1
     assert result.sft_rows >= 1

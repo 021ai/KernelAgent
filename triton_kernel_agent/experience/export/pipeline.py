@@ -50,6 +50,12 @@ class ExportResult:
     report_path: Path
     sft_rows: int = 0
     rl_rows: int = 0
+    # D1: certified attempts that produced no RL row because no baseline
+    # kernel could be resolved.  ``rl_rows + rl_skipped == len(certified_ids)``
+    # is the invariant that makes the loss visible instead of silent.
+    rl_skipped: int = 0
+    # D1: how each emitted RL row obtained its baseline kernel.
+    parent_source_dist: dict[str, int] = field(default_factory=dict)
     skipped: list[dict[str, str]] = field(default_factory=list)
     validate_errors: list[str] = field(default_factory=list)
     leaks: list[Leak] = field(default_factory=list)
@@ -82,6 +88,8 @@ class ExportResult:
             "report_path": str(self.report_path),
             "sft_rows": self.sft_rows,
             "rl_rows": self.rl_rows,
+            "rl_skipped": self.rl_skipped,
+            "parent_source_dist": self.parent_source_dist,
             "skipped": self.skipped,
             "validate_errors": self.validate_errors,
             "leaks": [
@@ -129,10 +137,15 @@ def _load_context(conn: sqlite3.Connection) -> dict[str, dict[str, Any]]:
         " a.kernel_code AS kernel_code, a.action AS action,"
         " a.decision_json AS decision_json,"
         " r.environment_json AS environment_json,"
+        " r.session_id AS session_id,"
+        " w.semantic_type AS family,"
         " w.contract_json AS contract_json"
         " FROM experiment_attempts a"
         " JOIN experiment_runs r ON r.id = a.run_id"
         " JOIN experiment_workloads w ON w.id = r.workload_id"
+        # D1: the seed fallback needs the session an attempt belongs to, and
+        # the ordering makes "first kernel of the session" deterministic.
+        " ORDER BY r.session_id, a.created_at, a.id"
     ).fetchall()
     context: dict[str, dict[str, Any]] = {}
     for row in rows:
@@ -155,6 +168,8 @@ def _load_context(conn: sqlite3.Connection) -> dict[str, dict[str, Any]]:
             "action": row["action"] or "",
             "decision": decision,
             "environment": environment,
+            "session_id": row["session_id"] or "",
+            "family": row["family"] or "",
         }
     return context
 
@@ -169,6 +184,53 @@ def _parent_kernel(context: dict[str, dict[str, Any]], entry: dict[str, Any]) ->
     parent_ref = entry.get("parent_ref") or ""
     if parent_ref and parent_ref in context:
         return context[parent_ref]["kernel_code"]
+    return ""
+
+
+def _session_index(
+    context: dict[str, dict[str, Any]],
+) -> dict[tuple[str, str], list[str]]:
+    """Attempt ids grouped by ``(session_id, family)`` in ledger order.
+
+    ``_load_context`` returns rows ordered by session and creation time, so
+    insertion order is the order the attempts were recorded in and the first
+    entry of a group is that session's seed program.
+    """
+    index: dict[tuple[str, str], list[str]] = {}
+    for attempt_id, entry in context.items():
+        key = (entry.get("session_id") or "", entry.get("family") or "")
+        index.setdefault(key, []).append(attempt_id)
+    return index
+
+
+def _seed_kernel(
+    context: dict[str, dict[str, Any]],
+    entry: dict[str, Any],
+    session_index: dict[tuple[str, str], list[str]],
+    attempt_id: str = "",
+) -> str:
+    """The first kernel of the same session+family, as a labelled fallback.
+
+    D1: ``parent_ref`` is empty for half of the ledger because the lineage map
+    key collapses to ``r1_w0`` (``opt_manager.py:1087``).  The parent program
+    *was* measured — ``decision.parent_ms`` is positive for every affected
+    attempt — but its id was never recorded, so it cannot be resolved.  The
+    session's seed kernel is the closest program that is still addressable, so
+    it is used as an explicit, labelled baseline rather than inventing a
+    parent.
+
+    The attempt itself is never returned, and neither is any attempt recorded
+    after it: a kernel cannot be its own baseline, and a descendant is not a
+    baseline at all.  When nothing precedes the attempt the fallback yields
+    ``""`` and the caller skips the row.
+    """
+    key = (entry.get("session_id") or "", entry.get("family") or "")
+    for candidate in session_index.get(key, []):
+        if candidate == attempt_id:
+            break
+        kernel = context.get(candidate, {}).get("kernel_code") or ""
+        if kernel:
+            return kernel
     return ""
 
 
@@ -240,11 +302,21 @@ def run_export(
     rl_rows: list[dict[str, Any]] = []
     skipped: list[dict[str, str]] = []
     exported_attempts: set[str] = set()
+    parent_source_dist: dict[str, int] = {}
+    session_index = _session_index(context)
 
     for sample in certified:
         entry = context.get(sample.attempt_id, {})
         contract = entry.get("contract") or {}
+        # D1: resolve the baseline in two steps and record which one fired, so
+        # a fallback baseline is never mistaken for a real lineage edge.
         parent_kernel = _parent_kernel(context, entry)
+        parent_source = "parent_ref" if parent_kernel else ""
+        if not parent_kernel:
+            parent_kernel = _seed_kernel(
+                context, entry, session_index, sample.attempt_id
+            )
+            parent_source = "seed_fallback" if parent_kernel else ""
         reference = sample.reference_source or ""
 
         # Translation class: PyTorch reference -> the certified kernel.
@@ -283,11 +355,25 @@ def run_export(
             })
 
         # RL class: contract + parent kernel, reward computed at runtime.
-        rl_rows.append(json.loads(render_rl_prompt(
-            sample, contract, parent_kernel,
-            group_size=group_size, reward_endpoint=reward_endpoint,
-        ).to_jsonl()))
-        exported_attempts.add(sample.attempt_id)
+        # D1: an empty parent cannot be compiled or timed by the reward
+        # service, so every rollout would score PENALTY_SPEEDUP_RATIO and the
+        # GRPO group advantage would collapse to zero.  Skip the row instead
+        # of emitting one that trains on nothing.
+        if parent_kernel:
+            rl_rows.append(json.loads(render_rl_prompt(
+                sample, contract, parent_kernel,
+                group_size=group_size, reward_endpoint=reward_endpoint,
+                parent_source=parent_source,
+            ).to_jsonl()))
+            exported_attempts.add(sample.attempt_id)
+            parent_source_dist[parent_source] = (
+                parent_source_dist.get(parent_source, 0) + 1
+            )
+        else:
+            skipped.append({
+                "attempt_id": sample.attempt_id,
+                "reason": "rl_no_parent",
+            })
 
     _write_jsonl(sft_path, sft_rows)
     _write_jsonl(rl_path, rl_rows)
@@ -307,6 +393,8 @@ def run_export(
         report_path=report_path,
         sft_rows=len(sft_rows),
         rl_rows=len(rl_rows),
+        rl_skipped=sum(1 for s in skipped if s["reason"] == "rl_no_parent"),
+        parent_source_dist=dict(sorted(parent_source_dist.items())),
         skipped=skipped,
         validate_errors=errors,
         leaks=leaks,

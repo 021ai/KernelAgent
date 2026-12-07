@@ -38,6 +38,11 @@ Every stage writes artifacts to a run directory under `.optimize/<run_id>/`, inc
 pip install -e .
 ```
 
+ZJlabAgent generates, verifies, and optimizes kernels for multiple target
+platforms. The optional Blackwell Oink package and its vLLM integration have been
+archived as a separate project. See the [archive record](docs/deep-clean-design.md#blackwell-oink-archive)
+for the workspace location and hardware acceptance steps.
+
 ### Platform-Specific PyTorch Installation
 
 #### Intel XPU (Intel GPUs)
@@ -119,13 +124,25 @@ LLM_RELAY_URL=http://127.0.0.1:11434
 LLM_RELAY_TIMEOUT_S=120
 ```
 
-More knobs live in `triton_kernel_agent/agent.py` and `Fuser/config.py`.
+To use GPT-6.2 Sol with the OpenAI-compatible gateway, set these values in your
+environment or local `.env`. Set `OPENAI_API_KEY` to your gateway credential.
+
+```bash
+OPENAI_BASE_URL=https://zapi.deuo.top/v1
+OPENAI_MODEL=gpt-6.2-sol
+OPENAI_WIRE_API=chat_completions
+OPENAI_REASONING_EFFORT=medium
+```
+
+For commands with an explicit model argument, select `gpt-6.2-sol` there as well.
+
+More knobs live in `zjlab_agent/generation/kernel_generation.py` and `zjlab_agent/fusion/config.py`.
 
 ## End-to-End Kernel Generation Workflows
 
 - **Auto-route a KernelBench problem** — static analysis picks between the direct ZJlabAgent path and the full Fuser pipeline, with automatic fallback if the first attempt fails:
   ```bash
-  python -m Fuser.auto_agent \
+  python -m zjlab_agent.fusion.routing \
     --problem /abs/path/to/KernelBench/level1/19_ReLU.py \
     --no-router-cache \     # avoid caching or using cached results
     --verify                # ensure final composition test runs
@@ -134,7 +151,7 @@ More knobs live in `triton_kernel_agent/agent.py` and `Fuser/config.py`.
 
 - **Manually run the pipeline (extract → dispatch → compose)** when you want explicit control over models or concurrency:
   ```bash
-  python -m Fuser.pipeline \
+  python -m zjlab_agent.fusion.stages.pipeline \
     --problem /abs/path/to/problem.py \
     --extract-model gpt-5 \
     --dispatch-model o4-mini \
@@ -145,7 +162,7 @@ More knobs live in `triton_kernel_agent/agent.py` and `Fuser/config.py`.
     --verify
 
   # For Intel XPU
-  python -m Fuser.pipeline \
+  python -m zjlab_agent.fusion.stages.pipeline \
     --problem /abs/path/to/problem.py \
     --target-platform xpu \
     --extract-model gpt-5 \
@@ -161,9 +178,9 @@ More knobs live in `triton_kernel_agent/agent.py` and `Fuser/config.py`.
 
 - **Direct ZJlabAgent run** — bypass Fuser and provide a plain language problem description or a KernelBench snippet:
   ```python
-  from triton_kernel_agent import TritonKernelAgent
+  from zjlab_agent import KernelGenerationAgent
 
-  agent = TritonKernelAgent(num_workers=4, max_rounds=8, model_name="gpt-5")
+  agent = KernelGenerationAgent(num_workers=4, max_rounds=8, model_name="gpt-5")
   result = agent.generate_kernel(
       problem_description="Implement ReLU over a contiguous 1D tensor of length 1024"
   )
@@ -176,23 +193,23 @@ More knobs live in `triton_kernel_agent/agent.py` and `Fuser/config.py`.
   ```
 
 - **UIs** — interactive runs with Gradio frontends:
-  - Triton KernelAgent UI: `kernel-agent` or `python scripts/triton_ui.py`
-  - Fuser orchestration UI: `fuser-ui` or `python scripts/fuser_ui`
-  - Full pipeline UI: `pipeline-ui` or `python scripts/pipeline_ui`
+  - Kernel generation UI: `kernel-agent` or `python -m zjlab_agent.cli.generate_kernels`
+  - Fuser orchestration UI: `fuser-ui` or `python -m zjlab_agent.cli.fusion_ui`
+  - Full pipeline UI: `pipeline-ui` or `python -m zjlab_agent.cli.pipeline_ui`
 
 ## Component Details
 
-- **AutoRouter (`Fuser/auto_agent.py`)**: parses the problem’s AST, looks for attention blocks, transposed convolutions, control flow, and long op chains. It caches decisions under `.fuse/router_cache.json` and can fall back to the other path if the first attempt fails. Use  `--no-router-cache` to ignore the existing cache and caching new routes. Use `--ignore-router-config` to ignore router-provided tuning and rely on CLI args.
+- **AutoRouter (`zjlab_agent/fusion/routing.py`)**: parses the problem’s AST, looks for attention blocks, transposed convolutions, control flow, and long op chains. It caches decisions under `.fuse/router_cache.json` and can fall back to the other path if the first attempt fails. Use  `--no-router-cache` to ignore the existing cache and caching new routes. Use `--ignore-router-config` to ignore router-provided tuning and rely on CLI args.
 
-- **Fuser Orchestrator (`Fuser/orchestrator.py`)**: rewrites the PyTorch module into fusable modules, executes them for validation, and packages a tarball of the fused code. Run IDs and directories are managed via `Fuser/paths.py`.
+- **Fuser Orchestrator (`zjlab_agent/fusion/orchestrator.py`)**: rewrites the PyTorch module into fusable modules, executes them for validation, and packages a tarball of the fused code. Run IDs and directories are managed via `zjlab_agent/fusion/paths.py`.
 
-- **Subgraph Extractor (`Fuser/subgraph_extractor.py`)**: prompts the LLM to emit a JSON array describing each unique subgraph, including ops, shapes, dtypes, and parameter tensors. Entries are deduplicated by shape signature so the dispatcher can reuse kernels.
+- **Subgraph Extractor (`zjlab_agent/fusion/stages/extract.py`)**: prompts the LLM to emit a JSON array describing each unique subgraph, including ops, shapes, dtypes, and parameter tensors. Entries are deduplicated by shape signature so the dispatcher can reuse kernels.
 
-- **Dispatcher (`Fuser/dispatch_kernel_agent.py`)**: converts each JSON item into a precise Triton generation spec, then spins up `TritonKernelAgent` processes in parallel. Each worker writes its own session directory with the candidate kernel, test harness, and verification logs.
+- **Dispatcher (`zjlab_agent/fusion/stages/dispatch.py`)**: converts each JSON item into a generation spec for the selected source backend, then spins up `KernelGenerationAgent` processes in parallel. Each worker writes its own session directory with the candidate kernel, test harness, and verification logs.
 
-- **TritonKernelAgent (`triton_kernel_agent/`)**: manages a pool of verification workers (`worker.py`, `manager.py`). Each worker iteratively asks an LLM for improvements, executes unit tests under sandboxed subprocesses (`Fuser/runner.py`), and enforces strict bans on PyTorch fallbacks. A run succeeds only when the test prints `PASS` (or the sentinel string) and exits with status 0.
+- **KernelGenerationAgent (`zjlab_agent/`)**: manages the verification pool under `zjlab_agent/verification/`. Each worker iteratively asks an LLM for improvements, executes unit tests under sandboxed subprocesses (`zjlab_agent/fusion/runner.py`), and enforces strict bans on PyTorch fallbacks. A run succeeds only when the test prints `PASS` (or the sentinel string) and exits with status 0.
 
-- **Composer (`Fuser/compose_end_to_end.py`)**: stitches the verified kernels back into a single Triton program. The composed file contains one or more `@triton.jit` kernels plus a `kernel_function(...)` wrapper and a self-test that replays the original PyTorch problem. With `--verify`, the test is executed immediately and must succeed.
+- **Composer (`zjlab_agent/fusion/stages/compose.py`)**: builds an end-to-end Triton source file or native MUSA bundle from the verified kernels. The composition exposes `kernel_function(...)` and can run a self-test against the original PyTorch problem. With `--verify`, the test is executed immediately and must succeed.
 
 ## End-to-End Kernel Optimization Workflows
 
@@ -212,7 +229,7 @@ The loop runs for up to N rounds, with early termination when the kernel reaches
 ### Gradio UI
 
 ```bash
-python scripts/optimization_ui.py --port 8085
+python -m zjlab_agent.cli.optimize_kernels --port 8085
 ```
 
 
@@ -230,11 +247,11 @@ cd examples && python run_opt_manager.py \
 
 | Component | Location | Role |
 |---|---|---|
-| **OptimizationOrchestrator** | `triton_kernel_agent/opt_worker_component/orchestrator/` | Main optimization loop |
-| **KernelProfiler** | `triton_kernel_agent/opt_worker_component/profiling/` | NCU hardware profiling |
-| **BottleneckAnalyzer** | `triton_kernel_agent/opt_worker_component/prescribing/` | LLM-based bottleneck diagnosis |
-| **RooflineAnalyzer** | `kernel_perf_agent/kernel_opt/roofline/` | SOL classification and early stopping |
-| **Benchmark** | `triton_kernel_agent/opt_worker_component/benchmarking/` | CUDA event timing |
+| **OptimizationOrchestrator** | `zjlab_agent/optimization/components/orchestrator/` | Main optimization loop |
+| **KernelProfiler** | `zjlab_agent/optimization/components/profiling/` | NCU hardware profiling |
+| **BottleneckAnalyzer** | `zjlab_agent/optimization/components/prescribing/` | LLM-based bottleneck diagnosis |
+| **RooflineAnalyzer** | `zjlab_agent/performance/roofline/` | SOL classification and early stopping |
+| **Benchmark** | `zjlab_agent/optimization/components/benchmarking/` | CUDA event timing |
 
 ### Optimization Artifacts
 
@@ -250,13 +267,13 @@ cd examples && python run_opt_manager.py \
 
 ## Platform Support
 
-ZJlabAgent and Fuser support multiple GPU platforms and source backends:
+ZJlabAgent selects the target device separately from the generated source backend.
 
 | Platform | Device String | Flag | Status |
 |----------|---------------|------|--------|
-| NVIDIA CUDA | `cuda` | `--target-platform cuda` (default) | Fully supported |
+| NVIDIA CUDA | `cuda` | `--target-platform cuda` (default) | Triton source backend |
 | Moore Threads MUSA | `musa` | `--target-platform musa` | Triton and native MUSA backend |
-| Intel XPU | `xpu` | `--target-platform xpu` | Supported |
+| Intel XPU | `xpu` | `--target-platform xpu` | Triton source backend |
 
 Fuser keeps the source backend separate from the target platform. The default
 `--kernel-backend triton` path is unchanged. Native MUSA generation is enabled
@@ -335,11 +352,11 @@ These artifacts are designed for reproducibility: you can re-run a single kernel
 
 ## Repository Layout
 
-- `triton_kernel_agent/` — KernelAgent core (agent, worker manager, provider adapters, prompt templates)
-- `triton_kernel_agent/opt_worker_component/` — optimization pipeline (profiler, benchmarker, bottleneck analyzer, orchestrator)
-- `kernel_perf_agent/kernel_opt` — roofline analysis, hardware specs, and benchmarking utilities
-- `Fuser/` — auto-router, orchestration pipeline, CLIs, Gradio UIs
-- `triton_kernel_agent/templates/` — Jinja templates used when prompting TritonKernelAgent
+- `zjlab_agent/` — KernelAgent core (agent, worker manager, provider adapters, prompt templates)
+- `zjlab_agent/optimization/components/` — optimization pipeline (profiler, benchmarker, bottleneck analyzer, orchestrator)
+- `zjlab_agent/performance/` — roofline analysis, hardware specs, and benchmarking utilities
+- `zjlab_agent/fusion/` — auto-router, orchestration pipeline, CLIs, Gradio UIs
+- `zjlab_agent/templates/` — Jinja templates used when prompting KernelGenerationAgent
 - `examples/` — sample problems and prompt snippets
 - `tests/` — unit tests for agents and utilities
 - `e2e_test.py` — example end-to-end kernel generation harness

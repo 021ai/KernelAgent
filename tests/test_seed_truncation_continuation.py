@@ -23,9 +23,9 @@ the continuation behavior that replaces it.
 import pytest
 from unittest.mock import Mock
 
-from triton_kernel_agent.agent import TritonKernelAgent
-from triton_kernel_agent.kernel_backend import get_kernel_backend
-from triton_kernel_agent.llm_truncation import (
+from zjlab_agent.generation.kernel_generation import KernelGenerationAgent
+from zjlab_agent.backend_registry import get_kernel_backend
+from zjlab_agent.llm_truncation import (
     CONTINUATION_PROMPT,
     LLMCallResult,
     MAX_CONTINUATIONS,
@@ -61,7 +61,7 @@ TAIL = (
 
 def _agent(tmp_path, model="MusaCoder-27B"):
     (tmp_path / "work").mkdir(exist_ok=True)
-    agent = TritonKernelAgent.__new__(TritonKernelAgent)
+    agent = KernelGenerationAgent.__new__(KernelGenerationAgent)
     agent.provider = Mock()
     agent.provider.supports_multiple_completions.return_value = False
     agent.model_name = model
@@ -73,8 +73,8 @@ def _agent(tmp_path, model="MusaCoder-27B"):
     agent.prompt_manager.render_kernel_generation_prompt.return_value = "prompt"
     agent.logger = Mock()
     agent._kernel_backend = get_kernel_backend("musa")
-    agent._extract_kernel_payload = TritonKernelAgent._extract_kernel_payload.__get__(agent)
-    agent._extract_code_from_response = TritonKernelAgent._extract_code_from_response.__get__(agent)
+    agent._extract_kernel_payload = KernelGenerationAgent._extract_kernel_payload.__get__(agent)
+    agent._extract_code_from_response = KernelGenerationAgent._extract_code_from_response.__get__(agent)
     agent.max_completion_tokens_seen = []
     return agent
 

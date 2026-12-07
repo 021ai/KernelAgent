@@ -10,7 +10,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from triton_kernel_agent.platform.mp_context import (  # noqa: E402
+from zjlab_agent.platform.mp_context import (  # noqa: E402
     MP_METHOD_ENV,
     mp_context_for,
     primitives_for,

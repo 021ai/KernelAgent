@@ -13,9 +13,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from triton_kernel_agent import measurement_policy as mp  # noqa: E402
-from triton_kernel_agent import test_validation  # noqa: E402
-from triton_kernel_agent.gate_protocol import (  # noqa: E402
+from zjlab_agent import measurement_policy as mp  # noqa: E402
+from zjlab_agent import test_validation  # noqa: E402
+from zjlab_agent.gate_protocol import (  # noqa: E402
     GATE_PROTOCOL_ACTIONS,
     build_gate_protocol,
     render_gate_protocol_md,

@@ -6,14 +6,14 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from triton_kernel_agent.experience.export.audit import (
+from zjlab_agent.experience.export.audit import (
     KEY_FAMILY_ONLY,
     KEY_SIGNATURE_DIGEST,
     HeldoutSpec,
     check_leakage,
     purity,
 )
-from triton_kernel_agent.experience.export.models import BirthCell, CertifiedSample
+from zjlab_agent.experience.export.models import BirthCell, CertifiedSample
 
 
 def _sample(attempt_id: str, digest: str, family: str) -> CertifiedSample:

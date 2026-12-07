@@ -8,7 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from triton_kernel_agent.experience.experiment_db import initialize, record_bundle
+from zjlab_agent.experience.experiment_db import initialize, record_bundle
 
 
 def make_connection() -> sqlite3.Connection:

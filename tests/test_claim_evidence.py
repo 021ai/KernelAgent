@@ -8,16 +8,16 @@ from unittest.mock import Mock
 
 import pytest
 
-from triton_kernel_agent.experience import ExperienceRecord, OperatorSignature, SQLiteExperienceStore
-from triton_kernel_agent.experience.evidence import normalize_claims
-from triton_kernel_agent.experience.conditions import check, context
-from triton_kernel_agent.experience.experiment_db import lesson_report, record_bundle, run_report
-from triton_kernel_agent.experience.store import format_experience_context
-from triton_kernel_agent.opt_manager import OptimizationManager
-from triton_kernel_agent.opt_worker_component.orchestrator.optimization_orchestrator import (
+from zjlab_agent.experience import ExperienceRecord, OperatorSignature, SQLiteExperienceStore
+from zjlab_agent.experience.evidence import normalize_claims
+from zjlab_agent.experience.conditions import check, context
+from zjlab_agent.experience.experiment_db import lesson_report, record_bundle, run_report
+from zjlab_agent.experience.store import format_experience_context
+from zjlab_agent.optimization.search_session import OptimizationManager
+from zjlab_agent.optimization.components.orchestrator.optimization_orchestrator import (
     OptimizationAttempt, OptimizationOrchestrator,
 )
-from triton_kernel_agent.prompt_manager import PromptManager
+from zjlab_agent.prompt_manager import PromptManager
 
 
 def _record(*, shape=128, candidate=2.0, verified=True, claims=()):
@@ -46,7 +46,7 @@ def _claim(kind):
 
 
 def _robust_record(**kwargs):
-    from triton_kernel_agent.measurement_policy import interleaved_pair
+    from zjlab_agent.measurement_policy import interleaved_pair
     record = _record(**kwargs)
     parent, candidate = interleaved_pair(lambda role: {
         "samples_ms": [1.0 if role == "parent" else record.kernel_time_ms] * 3,
@@ -472,3 +472,19 @@ def test_unversioned_database_is_rejected_without_altering_attempt(tmp_path):
     with sqlite3.connect(path) as connection:
         assert connection.execute("SELECT outcome FROM experiment_attempts WHERE id='old'").fetchone()[0] == "regressed"
         assert "decision_json" not in {row[1] for row in connection.execute("PRAGMA table_info(experiment_attempts)")}
+
+
+def test_reflection_reply_chooses_record_after_json_metadata():
+    orchestrator = OptimizationOrchestrator.__new__(OptimizationOrchestrator)
+    attempt = OptimizationAttempt(round_num=3, is_improvement=True, improvement_pct=8.0)
+    reflection = orchestrator._parse_reflexion_response(
+        'Draft metadata {"draft": true}\n'
+        'Final reply {"round_num": 99, "reasoning": "measured reuse", "lessons": ["line"]}\n'
+        'Footer {"request_id": "fixture"}',
+        attempt,
+    )
+    assert reflection.round_num == 3
+    assert reflection.generation_status == "completed"
+    assert reflection.reasoning == "measured reuse"
+    assert reflection.lessons == ["line"]
+    assert reflection.performance_delta_pct == 8.0

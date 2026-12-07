@@ -1,7 +1,7 @@
 import json
 from types import SimpleNamespace
 
-from Fuser.event_adapter import EventAdapter
+from zjlab_agent.fusion.event_adapter import EventAdapter
 
 
 class _Responses:

@@ -23,12 +23,12 @@ from unittest.mock import Mock
 
 import pytest
 
-from triton_kernel_agent.agent import TritonKernelAgent
-from triton_kernel_agent.kernel_backend import get_kernel_backend
-from triton_kernel_agent.platform_config import get_platform
-from triton_kernel_agent.prompt_manager import PromptManager
-from triton_kernel_agent.test_validation import validate_forward_only_test
-from triton_kernel_agent.verification_policy import (
+from zjlab_agent.generation.kernel_generation import KernelGenerationAgent
+from zjlab_agent.backend_registry import get_kernel_backend
+from zjlab_agent.platform_config import get_platform
+from zjlab_agent.prompt_manager import PromptManager
+from zjlab_agent.test_validation import validate_forward_only_test
+from zjlab_agent.verification_policy import (
     is_forward_only,
     resolve_verify_direction,
 )
@@ -87,7 +87,7 @@ def _manager():
 
 def _agent(tmp_path):
     (tmp_path / "logs").mkdir(exist_ok=True)
-    agent = TritonKernelAgent.__new__(TritonKernelAgent)
+    agent = KernelGenerationAgent.__new__(KernelGenerationAgent)
     agent.provider = Mock()
     agent.model_name = "MusaCoder-27B"
     agent.high_reasoning_effort = False

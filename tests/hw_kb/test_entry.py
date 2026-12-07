@@ -15,7 +15,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from triton_kernel_agent.experience.hw_kb.entry import (  # noqa: E402
+from zjlab_agent.experience.hw_kb.entry import (  # noqa: E402
     HWKBEntry,
     parse_entry,
     validate_entry,

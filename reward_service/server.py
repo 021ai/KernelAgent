@@ -123,7 +123,7 @@ def handle_reward_request(
         return _penalty_result(audit_id, "no_measure_fn", audit_log, request, validator_used)
 
     try:
-        from triton_kernel_agent.measurement_policy import interleaved_pair
+        from zjlab_agent.measurement_policy import interleaved_pair
 
         parent_records, candidate_records = interleaved_pair(
             measure_fn,

@@ -6,7 +6,7 @@ from types import ModuleType, SimpleNamespace
 
 import pytest
 
-from triton_kernel_agent.platform.musa import (
+from zjlab_agent.platform.musa import (
     _BENCHMARK_SCRIPT,
     MusaBenchmarker,
     MusaProfilerMetadata,
@@ -15,7 +15,7 @@ from triton_kernel_agent.platform.musa import (
     MusaVerifier,
     parse_mcu_metrics,
 )
-from triton_kernel_agent.platform.registry import registry
+from zjlab_agent.platform.registry import registry
 
 
 @pytest.fixture
@@ -38,7 +38,7 @@ def mock_musa_runtime(monkeypatch):
     monkeypatch.setitem(sys.modules, 'torch', fake)
     monkeypatch.setitem(sys.modules, 'torch_musa', ModuleType('torch_musa'))
     return synchronizations
-from triton_kernel_agent.platform_config import get_platform
+from zjlab_agent.platform_config import get_platform
 
 
 def test_musa_platform_configuration():
@@ -218,8 +218,8 @@ def test_musa_primary_reference_keeps_three_timing_windows(tmp_path, monkeypatch
 
 @pytest.mark.parametrize('mode', ['reference', 'kernel'])
 def test_primary_benchmark_preserves_strides_without_extra_cases(tmp_path, monkeypatch, capsys, mode, mock_musa_runtime):
-    from triton_kernel_agent.case_suite import benchmark_cases, verify_cases, measurement_is_covered
-    from triton_kernel_agent.kernel_call_binding import bind_kernel_call
+    from zjlab_agent.case_suite import benchmark_cases, verify_cases, measurement_is_covered
+    from zjlab_agent.kernel_call_binding import bind_kernel_call
     problem = tmp_path / 'layout_problem.py'
     problem.write_text(
         'import torch\n'
@@ -248,7 +248,7 @@ def test_primary_benchmark_preserves_strides_without_extra_cases(tmp_path, monke
     assert rows[0]['samples_ms'] == result['samples_ms']
     checked = verify_cases(namespace['problem'], lambda x: x * x, 'cpu')
     assert measurement_is_covered(rows, checked)
-    from triton_kernel_agent.opt_manager import OptimizationManager
+    from zjlab_agent.optimization.search_session import OptimizationManager
     manager = OptimizationManager.__new__(OptimizationManager)
     manager.benchmarker = SimpleNamespace(last_case_measurements=rows,
                                           benchmark_kernel_samples=lambda *args: result['samples_ms'])
@@ -282,7 +282,7 @@ def test_musa_sample_benchmark_builds_once_and_returns_three_windows(
             stderr="",
         )
 
-    monkeypatch.setattr("triton_kernel_agent.platform.musa.subprocess.run", fake_run)
+    monkeypatch.setattr("zjlab_agent.platform.musa.subprocess.run", fake_run)
     benchmarker = MusaBenchmarker(tmp_path, logging.getLogger(__name__), Lock())
     bundle = "".join(
         f"FILE: {name}\n```\n# test\n```\n"
@@ -306,7 +306,7 @@ def test_musa_verifier_preserves_rendered_bundle(tmp_path, monkeypatch):
         return True, kernel_code, ""
 
     monkeypatch.setattr(
-        "triton_kernel_agent.worker.VerificationWorker.verify_with_refinement",
+        "zjlab_agent.verification.candidate_validation.VerificationWorker.verify_with_refinement",
         fake_verify,
     )
     problem = tmp_path / "problem.py"

@@ -1,4 +1,5 @@
 # Copyright (c) Meta Platforms, Inc. and affiliates.
+# Modified for ZJlabAgent. See repository history for changes.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -87,38 +88,26 @@ def _maxpool3d_kernel(
     # Accumulator in fp32 for numerical robustness (stores max across the 3x3x3 window)
     acc = tl.full([BLOCK_W], -float("inf"), dtype=tl.float32)
 
-    # Precompute base strides for (n, c)
-    base_nc = n * strideN + c * strideC
+    input_channel = x_ptr + n * strideN + c * strideC
 
-    # Iterate over the pooling window (kd, kh, kw) with compile-time unrolling
-    for kd in tl.static_range(0, KERNEL_SIZE):
-        d_idx = d_base + kd * DILATION
-        valid_d = (d_idx >= 0) & (d_idx < D)
-        # Safe index to keep addresses in-bounds for masked loads
-        d_idx_safe = tl.where(valid_d, d_idx, 0)
-
-        for kh in tl.static_range(0, KERNEL_SIZE):
-            h_idx = h_base + kh * DILATION
-            valid_h = (h_idx >= 0) & (h_idx < H)
-            valid_dh = valid_d & valid_h
-            h_idx_safe = tl.where(valid_h, h_idx, 0)
-
-            # Base pointer for current (n, c, d_idx, h_idx)
-            base_dh = base_nc + d_idx_safe * strideD + h_idx_safe * strideH
-
-            for kw in tl.static_range(0, KERNEL_SIZE):
-                w_idx = w_base + kw * DILATION
-                # Check bounds per-lane; combine with ow_mask and valid_dh
-                w_valid = ow_mask & (w_idx >= 0) & (w_idx < W) & valid_dh
-                w_idx_safe = tl.where(w_valid, w_idx, 0)
-
-                # Element pointers for this (kd, kh, kw) and OW lanes
-                ptrs = x_ptr + base_dh + w_idx_safe * strideW
-
-                # Load with mask; out-of-bounds lanes use -inf so they don't affect max
-                vals = tl.load(ptrs, mask=w_valid, other=-float("inf"))
-                vals_f32 = vals.to(tl.float32)
-                acc = tl.maximum(acc, vals_f32)
+    # Flatten the static D/H/W window while keeping the original visit order.
+    for tap in tl.static_range(KERNEL_SIZE ** 3):
+        kd = tap // (KERNEL_SIZE * KERNEL_SIZE)
+        kh = (tap // KERNEL_SIZE) % KERNEL_SIZE
+        kw = tap % KERNEL_SIZE
+        depth = d_base + kd * DILATION
+        height = h_base + kh * DILATION
+        width = w_base + kw * DILATION
+        valid_depth = (depth >= 0) & (depth < D)
+        valid_height = (height >= 0) & (height < H)
+        valid = ow_mask & (width >= 0) & (width < W) & valid_depth & valid_height
+        offsets = (
+            tl.where(valid_depth, depth, 0) * strideD
+            + tl.where(valid_height, height, 0) * strideH
+            + tl.where(valid, width, 0) * strideW
+        )
+        values = tl.load(input_channel + offsets, mask=valid, other=-float("inf"))
+        acc = tl.maximum(acc, values.to(tl.float32))
 
     # Store result
     out_base = y_ptr + n * ostrideN + c * ostrideC + od * ostrideD + oh * ostrideH
@@ -126,113 +115,38 @@ def _maxpool3d_kernel(
     tl.store(out_ptrs, acc, mask=ow_mask)
 
 
-def _compute_out_dim(
-    L_in: int, kernel: int, stride: int, padding: int, dilation: int
-) -> int:
-    # PyTorch formula: floor((L_in + 2*padding - dilation*(kernel - 1) - 1) / stride + 1)
-    return (L_in + 2 * padding - dilation * (kernel - 1) - 1) // stride + 1
+def _pool_output_shape(
+    input_shape: tuple[int, ...], kernel: int, stride: int, padding: int, dilation: int,
+) -> tuple[int, ...]:
+    window = dilation * (kernel - 1) + 1
+    return tuple((size + 2 * padding - window) // stride + 1 for size in input_shape)
 
 
 def kernel_function(
-    x: torch.Tensor, kernel_size: int, stride: int, padding: int, dilation: int
+    x: torch.Tensor, kernel_size: int, stride: int, padding: int, dilation: int,
 ):
-    """
-    Triton-backed 3D Max Pooling (no indices), compatible with the test's call signature.
-
-    Args:
-        x: Input tensor of shape (N, C, D, H, W), CUDA device.
-        kernel_size: int, pooling kernel size (assumed cubic)
-        stride: int, pooling stride (assumed same for D/H/W)
-        padding: int, zero-padding applied on each side (assumed same for D/H/W)
-        dilation: int, dilation factor (assumed same for D/H/W)
-
-    Returns:
-        y: Output tensor of shape (N, C, OD, OH, OW) with the same dtype/device as x.
-
-    Design and fusion notes:
-    - This is a single-pass, fused pooling reduction: it computes the maximum over the 3D dilated window
-      directly from global memory and writes the result, with masking to handle padding/boundaries.
-    - No additional post-processing stages are specified in the test; thus, there are no further ops to fuse.
-      If a follow-up pointwise op were known, it could be integrated into the epilogue to reduce memory traffic.
-
-    Runtime policy:
-    - The wrapper only validates arguments, computes output shape, allocates the output tensor, and launches
-      the Triton kernel. All math (window traversal and reduction) happens inside the Triton kernel.
-    """
-    # Basic checks
+    """Launch cubic 3D max pooling on one CUDA NCDHW input."""
     if not x.is_cuda:
         raise ValueError("Input must be a CUDA tensor.")
     if x.ndim != 5:
         raise ValueError(
             f"Expected 5D input (N, C, D, H, W), got shape {tuple(x.shape)}"
         )
-    if (
-        not isinstance(kernel_size, int)
-        or not isinstance(stride, int)
-        or not isinstance(padding, int)
-        or not isinstance(dilation, int)
-    ):
+    if not all(isinstance(value, int) for value in (kernel_size, stride, padding, dilation)):
         raise TypeError("kernel_size, stride, padding, dilation must be ints.")
 
-    N, C, D, H, W = x.shape
-    K = kernel_size
-    S = stride
-    P = padding
-    Di = dilation
+    batches, channels = x.shape[:2]
+    spatial = _pool_output_shape(tuple(x.shape[2:]), kernel_size, stride, padding, dilation)
+    out_depth, out_height, out_width = spatial
+    if min(spatial) <= 0:
+        raise ValueError("Computed non-positive output dimension(s). Check pooling parameters.")
 
-    # Compute output shape
-    OD = _compute_out_dim(D, K, S, P, Di)
-    OH = _compute_out_dim(H, K, S, P, Di)
-    OW = _compute_out_dim(W, K, S, P, Di)
-    if OD <= 0 or OH <= 0 or OW <= 0:
-        raise ValueError(
-            "Computed non-positive output dimension(s). Check pooling parameters."
-        )
-
-    # Allocate output
-    y = torch.empty((N, C, OD, OH, OW), device=x.device, dtype=x.dtype)
-
-    # Get strides in "element" units (PyTorch strides are already in elements, not bytes)
-    strideN, strideC, strideD, strideH, strideW = x.stride()
-    ostrideN, ostrideC, ostrideD, ostrideH, ostrideW = y.stride()
-
-    # Configure launch
-    # We tile along OW dimension with BLOCK_W elements per program.
-    # OW is 62 in the test, so BLOCK_W=64 covers each row in one program; remaining lanes are masked.
-    BLOCK_W = 64
-
-    def grid(meta):
-        return (triton.cdiv(OW, meta["BLOCK_W"]), OD, N * C * OH)
-
-    # Launch kernel
+    output = torch.empty((batches, channels, *spatial), device=x.device, dtype=x.dtype)
+    width_tile = 64
+    grid = (triton.cdiv(out_width, width_tile), out_depth, batches * channels * out_height)
     _maxpool3d_kernel[grid](
-        x,
-        y,
-        N,
-        C,
-        D,
-        H,
-        W,
-        OD,
-        OH,
-        OW,
-        strideN,
-        strideC,
-        strideD,
-        strideH,
-        strideW,
-        ostrideN,
-        ostrideC,
-        ostrideD,
-        ostrideH,
-        ostrideW,
-        KERNEL_SIZE=K,
-        STRIDE=S,
-        PADDING=P,
-        DILATION=Di,
-        BLOCK_W=BLOCK_W,
-        num_warps=4,  # Reasonable default for this memory-bound reduction
-        num_stages=2,
+        x, output, *x.shape, *spatial, *x.stride(), *output.stride(),
+        KERNEL_SIZE=kernel_size, STRIDE=stride, PADDING=padding, DILATION=dilation,
+        BLOCK_W=width_tile, num_warps=4, num_stages=2,
     )
-
-    return y
+    return output

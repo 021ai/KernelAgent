@@ -1,7 +1,7 @@
 """M2.4-T1: dual-filter strictness switch (DoD red-line test)."""
 from __future__ import annotations
 
-from triton_kernel_agent.experience.format.sft import (
+from zjlab_agent.experience.format.sft import (
     render_sft_translation,
     render_sft_improvement,
 )

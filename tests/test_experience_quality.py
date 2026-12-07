@@ -3,11 +3,11 @@ from dataclasses import replace
 
 import pytest
 
-from triton_kernel_agent.experience import ExperienceRecord, OperatorSignature, SQLiteExperienceStore
-from triton_kernel_agent.experience.quality import informative, same_idea, redundant, useful
-from triton_kernel_agent.experience.consolidation import review_merge, review_unmerge, proposals
-from triton_kernel_agent.experience.experiment_db import lesson_report
-from triton_kernel_agent.measurement_policy import interleaved_pair
+from zjlab_agent.experience import ExperienceRecord, OperatorSignature, SQLiteExperienceStore
+from zjlab_agent.experience.quality import informative, same_idea, redundant, useful
+from zjlab_agent.experience.consolidation import review_merge, review_unmerge, proposals
+from zjlab_agent.experience.experiment_db import lesson_report
+from zjlab_agent.measurement_policy import interleaved_pair
 
 
 def observed(text,shape=128,*,candidate=.8,direction='forward',conditions=None):

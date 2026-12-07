@@ -28,9 +28,9 @@ from pathlib import Path
 _ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(_ROOT))
 
-from triton_kernel_agent.experience.hw_kb.entry import HWKBEntry  # noqa: E402
-from triton_kernel_agent.experience.hw_kb.probe import run_probe  # noqa: E402
-from triton_kernel_agent.measurement_policy import interleaved_pair  # noqa: E402
+from zjlab_agent.experience.hw_kb.entry import HWKBEntry  # noqa: E402
+from zjlab_agent.experience.hw_kb.probe import run_probe  # noqa: E402
+from zjlab_agent.measurement_policy import interleaved_pair  # noqa: E402
 
 MEASURE_SCRIPT = r'''
 import importlib.util

@@ -19,9 +19,15 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import asdict, dataclass, field
+import sys
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
+
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from zjlab_agent.artifacts.files import DataclassSnapshot
 
 SCHEMA_VERSION = "baseline_suite_v1"
 
@@ -32,7 +38,7 @@ ERR_BENCHMARK = "benchmark_error"
 
 
 @dataclass(frozen=True)
-class BaselineCell:
+class BaselineCell(DataclassSnapshot):
     """One (problem, platform) combination's frozen numbers."""
 
     problem_id: str
@@ -49,12 +55,9 @@ class BaselineCell:
     binding_value: str
     error_counts: dict[str, int] = field(default_factory=dict)
 
-    def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
-
 
 @dataclass(frozen=True)
-class BaselineReport:
+class BaselineReport(DataclassSnapshot):
     """The full M-A baseline report."""
 
     schema_version: str
@@ -67,7 +70,7 @@ class BaselineReport:
     cells: tuple[BaselineCell, ...]
 
     def to_dict(self) -> dict[str, Any]:
-        d = asdict(self)
+        d = super().to_dict()
         d["cells"] = [c.to_dict() for c in self.cells]
         return d
 

@@ -38,4 +38,4 @@ jobs:
         
     - name: Check imports
       run: |
-        uv run python -c "import triton_kernel_agent; from triton_kernel_agent import TritonKernelAgent"
+        uv run python -c "import zjlab_agent; from zjlab_agent import KernelGenerationAgent"

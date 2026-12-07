@@ -12,134 +12,112 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Relay provider implementation."""
+"""Translate requests and replies for the configured model relay."""
 
 import logging
 import os
+from threading import Lock
+from time import monotonic
+from typing import Any
 
 import requests
 
-from .base import BaseProvider, LLMResponse
+from .base import ChatMessages, DEFAULT_COMPLETION_TOKENS, BaseProvider, LLMResponse, ProfiledProvider, ProviderProfile
 
 
-class RelayProvider(BaseProvider):
-    """
-    Plugboard server provider.
+_REQUEST_DEFAULTS = {"temperature": 0.7, "max_tokens": DEFAULT_COMPLETION_TOKENS, "top_p": 1.0}
+_PROBE_RETRY_S = 5
 
-    This backend requires the plugboard server to be running:
-      buck run @//mode/inplace run_plugboard_server -- --model gcp-claude-4-sonnet --pipeline usecase-dev-ai-user
 
-    The RelayProvider class communicates with a local plugboard server (default: http://127.0.0.1:11434)
-    to relay LLM requests and responses.
-    """
+def _request_payload(
+    model: str, messages: ChatMessages, options: dict[str, Any], *, sample_count: int,
+) -> dict[str, Any]:
+    payload = {
+        "messages": messages,
+        "model": model,
+        **{key: options.get(key, value) for key, value in _REQUEST_DEFAULTS.items()},
+        "n": sample_count,
+    }
+    if options.get("high_reasoning_effort"):
+        payload["reasoning"] = {"effort": "high"}
+    payload.update({key: options[key] for key in ("text", "reasoning") if key in options})
+    return payload
+
+
+def _trace_exchange(title: str, payload: Any, label: str) -> None:
+    logging.debug("\n=== DEBUG: %s ===", title)
+    logging.debug(payload)
+    logging.debug("=== END %s ===\n", label)
+
+
+class RelayProvider(ProfiledProvider, BaseProvider):
+    """Forward model calls to a configurable Plugboard-compatible server."""
+
+    profile = ProviderProfile("relay", "Relay")
+    native_completions = True
+
+    client_environment = ("LLM_RELAY_URL",)
 
     def __init__(self):
-        self.server_url = os.environ.get("LLM_RELAY_URL", "http://127.0.0.1:11434")
+        self.server_url = os.getenv("LLM_RELAY_URL", "http://127.0.0.1:11434")
         self.is_available_flag = False
+        self._next_probe_at = 0.0
+        self._probe_lock = Lock()
         super().__init__()
 
     def _initialize_client(self) -> None:
-        # Test connection to the server
         try:
             requests.get(f"{self.server_url}/", timeout=5)
-            self.is_available_flag = True
         except Exception:
             self.is_available_flag = False
+            self._next_probe_at = monotonic() + _PROBE_RETRY_S
+        else:
+            self.is_available_flag = True
 
-    def _handle_request(
-        self, model_name: str, messages: list[dict[str, str]], **kwargs
-    ) -> list[LLMResponse]:
-        """
-        Core request handler
-
-        Supported kwargs:
-        - max_tokens: int (default 8192)
-        - temperature: float (default 0.7)
-        - top_p: float (default 1.0)
-        - text: dict
-        - high_reasoning_effort: bool (default False)
-        - reasoning: dict
-
-        TODO: Reasoning is handled twice (reasoning_effort and reasoning)
-        this is due to multiple call sites conventions (orchestrator, KA)
-        and OpenAI moving to Responses (vs Completion) should be cleaned up
-        """
-
-        # Prepare request data for the plugboard server
-        request_data = {
-            "messages": messages,
-            "model": model_name,
-            "temperature": kwargs.get("temperature", 0.7),
-            "max_tokens": kwargs.get("max_tokens", 8192),
-            "top_p": kwargs.get("top_p", 1.0),
-            "n": kwargs.get("n", 1),
-        }
-
-        # Add reasoning config if high_reasoning_effort is set
-        if kwargs.get("high_reasoning_effort", None):
-            request_data["reasoning"] = {"effort": "high"}
-
-        # Add pass-through kwargs
-        nargs = ["text", "reasoning"]
-        for arg in nargs:
-            if arg in kwargs:
-                request_data[arg] = kwargs[arg]
-
-        logging.debug("\n=== DEBUG: PROMPT SENT TO LLM RELAY ===")
-        logging.debug(request_data)
-        logging.debug("=== END PROMPT ===\n")
-
-        response = requests.post(
+    def _send_request(self, payload: dict[str, Any]) -> list[LLMResponse]:
+        _trace_exchange("PROMPT SENT TO LLM RELAY", payload, "PROMPT")
+        reply = requests.post(
             self.server_url,
-            json=request_data,
+            json=payload,
             headers={"Content-Type": "application/json"},
-            timeout=int(os.environ.get("LLM_RELAY_TIMEOUT_S", 600)),
+            timeout=int(os.getenv("LLM_RELAY_TIMEOUT_S", "600")),
         )
+        if reply.status_code != 200:
+            raise RuntimeError(f"Server returned status {reply.status_code}: {reply.text}")
+        items = reply.json()
+        _trace_exchange("RAW LLM RELAY RESPONSE", items, "RESPONSE")
+        return self._decode_replies(payload["model"], items)
 
-        if response.status_code != 200:
-            raise RuntimeError(
-                f"Server returned status {response.status_code}: {response.text}"
-            )
-
-        response_data = response.json()
-        logging.debug("\n=== DEBUG: RAW LLM RELAY RESPONSE ===")
-        logging.debug(response_data)
-        logging.debug("=== END RESPONSE ===\n")
-
+    def _decode_replies(self, model: str, items: Any) -> list[LLMResponse]:
+        if not isinstance(items, list) or any(not isinstance(row, dict) for row in items):
+            raise ValueError("Model relay response must be an array of reply objects")
         return [
             LLMResponse(
-                content=response.get("output", ""),
-                model=model_name,
+                content=row.get("output", ""),
+                model=model,
                 provider=self.name,
-                # Note: Plugboard doesn't have a response_id, so request_id is used
-                response_id=response.get("plugboard_request_id", None),
+                response_id=row.get("plugboard_request_id"),
             )
-            for response in response_data
+            for row in items
         ]
 
     def get_response(
-        self,
-        model_name: str,
-        messages: list[dict[str, str]],
-        **kwargs,
+        self, model_name: str, messages: ChatMessages, **kwargs
     ) -> LLMResponse:
-        return self._handle_request(model_name, messages, **kwargs)[0]
+        replies = self.get_multiple_responses(model_name, messages, **kwargs)
+        if not replies:
+            raise RuntimeError("Model relay returned no replies")
+        return replies[0]
 
     def get_multiple_responses(
-        self,
-        model_name: str,
-        messages: list[dict[str, str]],
-        n: int = 1,
-        **kwargs,
+        self, model_name: str, messages: ChatMessages, n: int = 1, **kwargs
     ) -> list[LLMResponse]:
-        return self._handle_request(model_name, messages, n=n, **kwargs)
+        payload = _request_payload(model_name, messages, kwargs, sample_count=n)
+        return self._send_request(payload)
 
     def is_available(self) -> bool:
+        if not self.is_available_flag and monotonic() >= self._next_probe_at:
+            with self._probe_lock:
+                if not self.is_available_flag and monotonic() >= self._next_probe_at:
+                    self._initialize_client()
         return self.is_available_flag
-
-    @property
-    def name(self) -> str:
-        return "relay"
-
-    def supports_multiple_completions(self) -> bool:
-        return True

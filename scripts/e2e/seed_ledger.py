@@ -22,7 +22,7 @@ import json
 import sqlite3
 from pathlib import Path
 
-from triton_kernel_agent.experience.experiment_db import initialize
+from zjlab_agent.experience.experiment_db import initialize
 
 ROBUST = json.dumps({
     "noise_aware_comparison": {"status": "faster", "policy_adoption": True},

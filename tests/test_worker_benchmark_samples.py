@@ -2,11 +2,11 @@ import json
 import logging
 from types import SimpleNamespace
 
-from triton_kernel_agent.kernel_backend import KernelBundle
-from triton_kernel_agent.opt_worker_component.orchestrator.optimization_orchestrator import (
+from zjlab_agent.backend_registry import KernelBundle
+from zjlab_agent.optimization.components.orchestrator.optimization_orchestrator import (
     OptimizationOrchestrator,
 )
-from triton_kernel_agent.opt_worker_component.benchmarking import benchmark as module
+from zjlab_agent.optimization.components.benchmarking import benchmark as module
 
 
 class _Lock:
@@ -89,3 +89,66 @@ def test_paired_native_bundles_keep_parent_and_candidate_separate(tmp_path):
     assert sources[0][0].parent != sources[1][0].parent
     assert (sources[0][0].parent / "kernel.mu").read_text() == "// parent\n"
     assert (sources[1][0].parent / "kernel.mu").read_text() == "// candidate\n"
+
+
+def test_paired_benchmark_lock_is_local_to_the_current_thread():
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event, Lock
+
+    from zjlab_agent.optimization.components.benchmarking.device_lock import DeviceBenchmarkLock
+
+    lock = Lock()
+    guard = DeviceBenchmarkLock(lock)
+    next_waiting = Event()
+
+    def measure_in_other_thread():
+        assert not guard.held_here
+        next_waiting.set()
+        with guard.hold():
+            assert lock.locked() and guard.held_here
+        assert not guard.held_here
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        with guard.hold():
+            future = executor.submit(measure_in_other_thread)
+            assert next_waiting.wait(timeout=5)
+            assert not future.done()
+            with guard.hold():
+                assert lock.locked() and guard.held_here
+        future.result(timeout=5)
+    assert not lock.locked()
+
+
+def test_missing_subprocess_report_cannot_reuse_prior_measurement(tmp_path, monkeypatch, caplog):
+    published = tmp_path / "benchmark_results.json"
+    source = {"kernels": {"candidate": {"time_ms": 0.125}}}
+    reports = []
+    cache_dirs = []
+
+    def fake_run(cmd, *, env, **kwargs):
+        from pathlib import Path
+
+        report = Path(cmd[cmd.index("--json") + 1])
+        assert report.parent.is_dir()
+        assert report != published
+        assert not report.exists()
+        reports.append(report)
+        cache_dirs.append(Path(env["TRITON_CACHE_DIR"]))
+        if len(reports) == 1:
+            report.write_text(json.dumps(source))
+        return SimpleNamespace(returncode=0, stderr="", stdout="")
+
+    monkeypatch.setattr(module.subprocess, "run", fake_run)
+    benchmarker = module.Benchmark(logging.getLogger(__name__), tmp_path, _Lock())
+    args = (tmp_path / "candidate.py", tmp_path / "problem.py")
+
+    assert benchmarker.benchmark_kernel(*args)["time_ms"] == 0.125
+    assert json.loads(published.read_text()) == source
+    assert benchmarker.benchmark_kernel(*args) == {
+        "time_ms": float("inf"), "speedup": 0.0, "ptx_hash": None,
+    }
+    assert "Kernel benchmark failed" in caplog.text
+    assert json.loads(published.read_text()) == source
+    assert reports[0] != reports[1]
+    assert all(not report.parent.exists() for report in reports)
+    assert all(not cache.exists() for cache in cache_dirs)

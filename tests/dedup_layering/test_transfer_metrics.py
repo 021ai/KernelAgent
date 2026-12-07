@@ -6,7 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from triton_kernel_agent.experience.dedup_layering.transfer_metrics import (
+from zjlab_agent.experience.dedup_layering.transfer_metrics import (
     COHORT_DISCLAIMER,
     CohortSpec,
     compute_transfer_metrics,

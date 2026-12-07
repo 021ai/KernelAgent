@@ -15,104 +15,84 @@
 
 """Model registry and configuration for ZJlabAgent."""
 
+import os
+from hashlib import sha256
+from threading import RLock
 from typing import Type
 
+from . import available_models
 from .base import BaseProvider
 from .model_config import ModelConfig
 
-# Cached model lookup dictionary (lazily initialized)
-_model_name_to_config: dict[str, ModelConfig] | None = None
+_provider_instances: dict[type[BaseProvider], tuple[bytes, BaseProvider]] = {}
+_provider_lock = RLock()
+_PROXY_ENVIRONMENT = (
+    "HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy",
+    "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy",
+)
 
-# Provider instances cache
-_provider_instances: dict[Type[BaseProvider], BaseProvider] = {}
+
+def _reset_providers_after_fork() -> None:
+    global _provider_lock
+    _provider_lock = RLock()
+    _provider_instances.clear()
 
 
-def _get_or_create_provider(
-    provider_class: Type[BaseProvider],
-) -> BaseProvider:
-    """Get a cached provider instance or create a new one."""
-    if provider_class not in _provider_instances:
-        _provider_instances[provider_class] = provider_class()
-    return _provider_instances[provider_class]
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_reset_providers_after_fork)
+
+
+def _client_fingerprint(provider_class: type[BaseProvider]) -> bytes:
+    settings = (*provider_class.client_environment, *_PROXY_ENVIRONMENT)
+    values = tuple(os.environ.get(key) for key in settings)
+    return sha256(repr(values).encode("utf-8")).digest()
+
+
+def _get_or_create_provider(provider_class: type[BaseProvider]) -> BaseProvider:
+    """Reuse a client only while its construction settings match."""
+    with _provider_lock:
+        entry = _provider_instances.get(provider_class)
+        if entry is not None and entry[0] == _client_fingerprint(provider_class):
+            return entry[1]
+
+        provider = provider_class()
+        # SDK initialization can apply the configured proxy to the environment.
+        _provider_instances[provider_class] = (_client_fingerprint(provider_class), provider)
+        return provider
 
 
 def get_available_models() -> list[ModelConfig]:
-    from .available_models import AVAILABLE_MODELS
-
-    return AVAILABLE_MODELS
+    """Return the configured catalog in display and selection order."""
+    return available_models.AVAILABLE_MODELS
 
 
 def _get_model_name_to_config() -> dict[str, ModelConfig]:
-    """Get the model name to config lookup dictionary (lazily initialized)."""
-    global _model_name_to_config
-    if _model_name_to_config is None:
-        _model_name_to_config = {model.name: model for model in get_available_models()}
-    return _model_name_to_config
+    """Index the current model catalog for both routing and console choices."""
+    return {model.name: model for model in get_available_models()}
+
+
+def _resolve_model_config(model_name: str) -> ModelConfig:
+    config = _get_model_name_to_config().get(model_name)
+    if config is not None:
+        return config
+
+    from .openai_provider import OpenAIProvider
+    from .relay_provider import RelayProvider
+
+    return ModelConfig(model_name, [OpenAIProvider, RelayProvider])
 
 
 def get_model_provider(
     model_name: str, preferred_provider: Type[BaseProvider] | None = None
 ) -> BaseProvider:
-    """
-    Get the first available provider instance for a given model. If a preferred
-    provider is specified, only it will be tried
+    """Return the first available configured provider for the model."""
+    candidates = _resolve_model_config(model_name).ordered_providers(preferred_provider)
 
-    Args:
-        model_name: Name of the model
-        preferred_provider:  preffered provider class
+    for candidate in candidates:
+        if (instance := _get_or_create_provider(candidate)).is_available():
+            return instance
 
-    Returns:
-        Provider instance
-        (first available from the list of providers, or the preferred one)
-
-    Raises:
-        ValueError: If model is not found or no provider is available
-    """
-    model_name_to_config = _get_model_name_to_config()
-    if model_name not in model_name_to_config:
-        # For unknown models, prefer OpenAIProvider if the user has configured
-        # an OpenAI-compatible endpoint (e.g. DeepSeek, SiliconFlow, etc.).
-        from .relay_provider import RelayProvider
-        from .openai_provider import OpenAIProvider
-
-        # Always include OpenAIProvider for unknown models so that
-        # OpenAI-compatible endpoints (DeepSeek, SiliconFlow, etc.)
-        # are attempted. The outer loop in get_model_provider will
-        # verify is_available() at call time.
-        fallback_providers: list[Type[BaseProvider]] = [
-            OpenAIProvider,
-            RelayProvider,
-        ]
-
-        model_config = ModelConfig(
-            name=model_name,
-            provider_classes=fallback_providers,
-            description=f"Unknown model '{model_name}' (trying OpenAI-compatible endpoint)",
-        )
-    else:
-        model_config = model_name_to_config[model_name]
-
-    # Determine which providers to try
-    if preferred_provider is not None:
-        if preferred_provider not in model_config.provider_classes:
-            allowed = [p.__name__ for p in model_config.provider_classes]
-            raise ValueError(
-                f"Preferred provider '{preferred_provider.__name__}' "
-                f"is not configured for model '{model_name}'. "
-                f"Allowed providers: {allowed}"
-            )
-        providers_to_try = [preferred_provider]
-    else:
-        providers_to_try = model_config.provider_classes
-
-    # Try each provider and return the first available one
-    for provider_class in providers_to_try:
-        provider = _get_or_create_provider(provider_class)
-        if provider.is_available():
-            return provider
-
-    # No provider was available
-    tried_names = [p.__name__ for p in providers_to_try]
+    tried_names = [provider.__name__ for provider in candidates]
     raise ValueError(
         f"No available provider for model '{model_name}'. "
         f"Tried providers: {tried_names}. "
@@ -123,11 +103,9 @@ def get_model_provider(
 def is_model_available(
     model_name: str, preferred_provider: Type[BaseProvider] | None = None
 ) -> bool:
-    """Check if a model is available and its provider is ready.
-    If a preferred provider is specified, only it will be checked
-    """
+    """Check whether the model can be routed to a ready provider."""
     try:
-        provider = get_model_provider(model_name, preferred_provider)
-        return provider.is_available()
-    except (ValueError, Exception):
+        get_model_provider(model_name, preferred_provider)
+    except Exception:
         return False
+    return True

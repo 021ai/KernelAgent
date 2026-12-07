@@ -6,8 +6,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from triton_kernel_agent.experience.export.models import BirthCell
-from triton_kernel_agent.experience.dedup_layering.self_reuse import is_self_reuse
+from zjlab_agent.experience.export.models import BirthCell
+from zjlab_agent.experience.dedup_layering.self_reuse import is_self_reuse
 
 
 def _cell(family: str, digest: str) -> BirthCell:

@@ -19,9 +19,15 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
-from dataclasses import asdict, dataclass, field
+import sys
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from zjlab_agent.artifacts.files import DataclassSnapshot
 
 SCHEMA_VERSION = "productivity_v1"
 
@@ -37,7 +43,7 @@ MIN_GAIN_PCT = 2.0
 
 
 @dataclass(frozen=True)
-class BucketStats:
+class BucketStats(DataclassSnapshot):
     """Per-bucket (platform or family) productivity numbers."""
 
     bucket: str
@@ -46,12 +52,9 @@ class BucketStats:
     verified: int
     exportable: int
 
-    def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
-
 
 @dataclass(frozen=True)
-class ProductivityReport:
+class ProductivityReport(DataclassSnapshot):
     """The full productivity report."""
 
     schema_version: str
@@ -74,7 +77,7 @@ class ProductivityReport:
     by_family: tuple[BucketStats, ...] = field(default_factory=tuple)
 
     def to_dict(self) -> dict[str, Any]:
-        d = asdict(self)
+        d = super().to_dict()
         d["by_platform"] = [b.to_dict() for b in self.by_platform]
         d["by_family"] = [b.to_dict() for b in self.by_family]
         return d

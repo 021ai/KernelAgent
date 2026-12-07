@@ -2,14 +2,15 @@ import importlib.util
 import json
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
-from triton_kernel_agent.kernel_backend import KernelBundle
-from triton_kernel_agent.experience import (
+from zjlab_agent.backend_registry import KernelBundle
+from zjlab_agent.experience import (
     ExperienceRecord, SQLiteExperienceStore, build_operator_signature,
 )
-from triton_kernel_agent.opt_manager import (
+from zjlab_agent.optimization.search_session import (
     OptimizationManager,
     _experience_direction,
     _target_improvement_reached,
@@ -27,6 +28,27 @@ def test_experience_direction_requires_explicit_optimization_target():
     assert _experience_direction(
         "def backward(ctx, grad_output): return grad_output"
     ) == "unknown"
+
+
+def test_musa_optimization_verifies_forward_when_no_direction_is_declared(tmp_path):
+    problem = tmp_path / "problem.py"
+    problem.write_text("class Model: pass\ndef get_inputs(): return []\n", encoding="utf-8")
+    manager = OptimizationManager.__new__(OptimizationManager)
+    manager.worker_kwargs = {"target_platform": "musa"}
+    manager.worker_runner = None
+    manager.logger = Mock()
+    manager.strategy = Mock()
+    manager.verifier = Mock()
+    manager.verifier.verify.return_value = False
+
+    manager.run_optimization("initial kernel", problem, "primary test", max_rounds=1)
+
+    _, _, tests = manager.verifier.verify.call_args.args
+    primary, companion = tests
+    assert primary == "primary test"
+    assert "verify_cases(problem, kernel_function, 'musa', 'forward')" in companion
+    assert manager._active_experience_direction == "unknown"
+
 
 _SCRIPT = Path(__file__).resolve().parents[1] / "examples" / "run_opt_manager.py"
 _SPEC = importlib.util.spec_from_file_location("run_opt_manager", _SCRIPT)
@@ -87,6 +109,56 @@ def test_optimization_summary_is_json_serializable():
     json.dumps(summarize_result(_result()))
 
 
+@pytest.mark.parametrize("selection, expected", [("all", ["a", "z"]), ("z", ["z"])])
+def test_cli_runs_selected_configs_with_shared_inputs(tmp_path, monkeypatch, selection, expected):
+    configs = tmp_path / "configs"
+    configs.mkdir()
+    for name in ("z", "a"):
+        (configs / f"{name}.yaml").write_text("")
+    kernel_dir = tmp_path / "operator"
+    kernel_dir.mkdir()
+    for name, source in {"input.py": "initial", "problem.py": "problem", "test.py": "test"}.items():
+        (kernel_dir / name).write_text(source)
+    output = tmp_path / "reports" / "out.json"
+    calls = []
+
+    def manager(**settings):
+        strategy = Path(settings["config"]).stem
+        log_dir = kernel_dir / "opt_manager_logs" / strategy
+        assert settings["log_dir"] == log_dir
+        assert settings["database_path"] == log_dir / "program_db.json"
+
+        def optimize(**inputs):
+            assert inputs == {
+                "initial_kernel": "initial",
+                "problem_file": kernel_dir / "problem.py",
+                "test_code": "test",
+                "max_rounds": 3,
+            }
+            calls.append(strategy)
+            return _result(top_kernels=[{"time_ms": 0.8, "generation": 1}])
+
+        return SimpleNamespace(run_optimization=optimize)
+
+    monkeypatch.setattr(_MODULE, "_CONFIGS_DIR", configs)
+    monkeypatch.setattr(_MODULE, "OptimizationManager", manager)
+    monkeypatch.setattr(
+        "sys.argv",
+        [str(_SCRIPT), "--kernel-dir", str(kernel_dir), "--strategy", selection,
+         "--max-rounds", "3", "--result-json", str(output)],
+    )
+    _MODULE.main()
+
+    assert calls == expected
+    assert sorted(path.stem for path in kernel_dir.glob("optimized_kernel_*.py")) == [
+        f"optimized_kernel_{name}" for name in expected
+    ]
+    if selection == "all":
+        assert not output.exists()
+    else:
+        assert json.loads(output.read_text())["status"] == "SUCCESS"
+
+
 def test_target_improvement_uses_initial_kernel_latency():
     assert not _target_improvement_reached(10.0, 8.1, 20.0)
     assert _target_improvement_reached(10.0, 8.0, 20.0)
@@ -134,10 +206,12 @@ def _run_target_scenario(tmp_path, target):
     manager.logger = SimpleNamespace(info=lambda *_args: None, warning=lambda *_args: None)
     manager.database = SimpleNamespace(get_top_k=lambda _limit: [best["value"]])
     manager._baseline_profile_cache = {}
-    manager._verify_initial_kernel = lambda *_args: True
-    manager._benchmark_pytorch_baseline = lambda *_args: 12.0
-    manager._benchmark_pytorch_compile = lambda *_args: 11.0
-    manager._benchmark_initial_kernel = lambda *_args: 10.0
+    manager.verifier = SimpleNamespace(verify=lambda *_args: True)
+    manager.benchmarker = SimpleNamespace(
+        benchmark_reference=lambda *_args: 12.0,
+        benchmark_reference_compiled=lambda *_args: 11.0,
+        benchmark_kernel=lambda *_args: 10.0,
+    )
     manager._record_experiences = lambda _results: None
 
     rounds = []
@@ -219,7 +293,7 @@ def test_historical_start_requires_current_faster_benchmark(
     manager.worker_kwargs = {"target_platform": "musa", "kernel_backend": "musa"}
     manager.worker_runner = SimpleNamespace(worker_kwargs={})
     manager.benchmarker = SimpleNamespace(last_hardware="MTT S5000")
-    from triton_kernel_agent.measurement_policy import interleaved_pair
+    from zjlab_agent.measurement_policy import interleaved_pair
     def measure_pair(parent, candidate, _problem):
         return interleaved_pair(lambda source: {
             "time_ms": (10.0 if source == parent else retested_ms),
@@ -230,12 +304,12 @@ def test_historical_start_requires_current_faster_benchmark(
     manager.logger = SimpleNamespace(info=lambda *_args: None, warning=lambda *_args: None)
     manager.database = SimpleNamespace(get_top_k=lambda _limit: [state["best"]])
     manager._baseline_profile_cache = {}
-    manager._verify_initial_kernel = lambda source, *_args: (
-        source != old.kernel_code or retested_ms != "invalid"
+    manager.verifier = SimpleNamespace(
+        verify=lambda source, *_args: source != old.kernel_code or retested_ms != "invalid"
     )
-    manager._benchmark_pytorch_baseline = lambda *_args: 12.0
-    manager._benchmark_pytorch_compile = lambda *_args: 11.0
-    manager._benchmark_initial_kernel = lambda source, _problem: (
+    manager.benchmarker.benchmark_reference = lambda *_args: 12.0
+    manager.benchmarker.benchmark_reference_compiled = lambda *_args: 11.0
+    manager.benchmarker.benchmark_kernel = lambda source, _problem: (
         10.0 if same_source else
         retested_ms if source == old.kernel_code else 10.0
     )
@@ -282,7 +356,7 @@ def test_historical_start_requires_current_faster_benchmark(
 def test_musa_runner_defaults_are_used_for_experience_namespace(
     tmp_path, monkeypatch
 ):
-    from triton_kernel_agent.platform.registry import registry
+    from zjlab_agent.platform.registry import registry
 
     manager = OptimizationManager.__new__(OptimizationManager)
     manager.worker_kwargs = {}
@@ -308,6 +382,18 @@ def test_musa_runner_defaults_are_used_for_experience_namespace(
     manager._resolve_platform("musa")
     assert manager.worker_kwargs["target_platform"] == "musa"
     assert manager.worker_kwargs["kernel_backend"] == "musa"
+
+
+def test_musa_runner_selection_sets_lock_context_without_explicit_target(tmp_path, monkeypatch):
+    monkeypatch.delenv("KERNELAGENT_MP_METHOD", raising=False)
+    manager = OptimizationManager(
+        strategy="greedy", num_workers=1, platform="musa", log_dir=tmp_path,
+        gpu_ids=[0], enable_experience_memory=False,
+    )
+    runner = manager.worker_runner
+    assert manager._mp_primitives.method == runner._mp_primitives.method == "spawn"
+    assert runner.gpu_locks[0] is manager.benchmark_lock is manager.profiling_semaphore
+    assert manager.worker_kwargs["target_platform"] == "musa"
 
 
 def test_experience_records_measured_candidate_not_rolled_back_best(tmp_path):

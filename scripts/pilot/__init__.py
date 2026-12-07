@@ -5,5 +5,5 @@ dual-gate pipeline is fully closed, draw verified samples from the existing
 experience DB, run 7B LoRA SFT, and measure corr / generation-quality change on
 the MUSA holdout set.  The verdict report is the M-B Go/No-Go hard gate.
 
-This package lives under ``scripts/`` and does not touch ``triton_kernel_agent``.
+This package lives under ``scripts/`` and does not touch ``zjlab_agent``.
 """

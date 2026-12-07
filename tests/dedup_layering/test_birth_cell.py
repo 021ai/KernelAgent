@@ -6,7 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from triton_kernel_agent.experience.dedup_layering.birth_cell import (
+from zjlab_agent.experience.dedup_layering.birth_cell import (
     attach_birth_cell,
     birth_cell_for_attempt,
     birth_cells_for_bundle,

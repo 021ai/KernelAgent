@@ -15,9 +15,9 @@ These tests pin both directions plus the fail-open cases.
 
 import pytest
 
-from triton_kernel_agent.agent import TritonKernelAgent
-from triton_kernel_agent.kernel_backend import get_kernel_backend
-from triton_kernel_agent.kernel_call_binding import kernel_signature_bindability
+from zjlab_agent.generation.kernel_generation import KernelGenerationAgent
+from zjlab_agent.backend_registry import get_kernel_backend
+from zjlab_agent.kernel_call_binding import kernel_signature_bindability
 
 
 # P57: conv_transpose2d square -- one tensor input, module-level configuration.
@@ -316,7 +316,7 @@ def _bundle(kernel_py: str) -> str:
 
 
 def _agent():
-    agent = TritonKernelAgent.__new__(TritonKernelAgent)
+    agent = KernelGenerationAgent.__new__(KernelGenerationAgent)
     agent._kernel_backend = get_kernel_backend("musa")
     return agent
 

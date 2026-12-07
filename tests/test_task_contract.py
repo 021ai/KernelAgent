@@ -1,4 +1,4 @@
-"""Tests for the M1.1 task contract artifact (triton_kernel_agent/task_contract.py).
+"""Tests for the M1.1 task contract artifact (zjlab_agent/task_contract.py).
 
 Covers the MUSA 摘录表单 subset:
 - M1.1-T1 test_three_platform_digest_consistency (单元测试2): same
@@ -21,7 +21,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from triton_kernel_agent.task_contract import (  # noqa: E402
+from zjlab_agent.task_contract import (  # noqa: E402
     SCHEMA_VERSION,
     TaskContract,
     attach_to_environment,
@@ -133,7 +133,7 @@ class TestEnvironmentCarriesContractVersion:
     """M1.1-F2 (单元测试3): version block lands in the persisted environment."""
 
     def _store(self, tmp_path):
-        from triton_kernel_agent.experience import SQLiteExperienceStore
+        from zjlab_agent.experience import SQLiteExperienceStore
 
         return SQLiteExperienceStore(tmp_path / "exp.db")
 
@@ -149,15 +149,15 @@ class TestEnvironmentCarriesContractVersion:
         base = contract_version_id()
         fake = tmp_path / "fake.schema.json"
         fake.write_text("{}")
-        import triton_kernel_agent.task_contract as tc
+        import zjlab_agent.task_contract as tc
 
         monkeypatch.setattr(tc, "SCHEMA_PATH", fake)
         assert tc.contract_version_id() != base
         assert tc.contract_version_id().startswith("task_contract_v1@")
 
     def test_environment_block_persisted_via_sql(self, tmp_path):
-        from triton_kernel_agent.experience import ExperienceRecord
-        from triton_kernel_agent.experience.signature import build_operator_signature
+        from zjlab_agent.experience import ExperienceRecord
+        from zjlab_agent.experience.signature import build_operator_signature
 
         store = self._store(tmp_path)
         signature = build_operator_signature(PROBLEM)
@@ -187,8 +187,8 @@ class TestEnvironmentCarriesContractVersion:
         assert env["suite_digest"] == contract.case_suite.suite_digest
 
     def test_legacy_record_without_block_still_writes(self, tmp_path):
-        from triton_kernel_agent.experience import ExperienceRecord
-        from triton_kernel_agent.experience.signature import build_operator_signature
+        from zjlab_agent.experience import ExperienceRecord
+        from zjlab_agent.experience.signature import build_operator_signature
 
         store = self._store(tmp_path)
         store.add_online(

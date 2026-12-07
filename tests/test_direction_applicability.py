@@ -7,12 +7,12 @@ import json
 
 import pytest
 
-from triton_kernel_agent.experience import OperatorSignature, SQLiteExperienceStore, build_operator_signature
-from triton_kernel_agent.experience.experiment_db import (
+from zjlab_agent.experience import OperatorSignature, SQLiteExperienceStore, build_operator_signature
+from zjlab_agent.experience.experiment_db import (
     lesson_report,
     record_bundle,
 )
-from triton_kernel_agent.experience.store import format_experience_context
+from zjlab_agent.experience.store import format_experience_context
 
 
 _LESSON = "Avoid unnecessary intermediate traffic when launch cost dominates"

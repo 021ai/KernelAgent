@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "ZJlabAgent"
 version = "0.1.0"
-description = "Autonomous Triton Kernel Generation Agent"
+description = "Multi-backend GPU Kernel Generation and Optimization"
 readme = "README.md"
 requires-python = ">=3.10,<3.13"
 license = {file = "LICENSE"}
@@ -46,17 +46,16 @@ dev = [
 ]
 
 [project.scripts]
-fuser-ui = "scripts.fuser_ui:main"
-kernel-agent = "scripts.triton_ui:main"
-list-models = "scripts.list_models:main"
-optimization-ui = "scripts.optimization_ui:main"
-pipeline-ui = "scripts.pipeline_ui:main"
+fuser-ui = "zjlab_agent.cli.fusion_ui:main"
+kernel-agent = "zjlab_agent.cli.generate_kernels:main"
+list-models = "zjlab_agent.cli.models:main"
+optimization-ui = "zjlab_agent.cli.optimize_kernels:main"
+pipeline-ui = "zjlab_agent.cli.pipeline_ui:main"
 
 [tool.setuptools.packages.find]
+namespaces = true
 include = [
-    "triton_kernel_agent*",
-    "kernel_perf_agent*",
-    "Fuser*",
+    "zjlab_agent*",
     "scripts",
     "scripts.*",
     "utils",
@@ -68,13 +67,16 @@ include = [
 include-package-data = true
 
 [tool.setuptools.package-data]
-"triton_kernel_agent" = ["templates/*.j2", "knowledge/musa/*.md", "resources/*.json"]
+"zjlab_agent" = ["templates/*.j2", "knowledge/musa/*.md", "resources/*.json"]
+"zjlab_agent.fusion" = ["config/*.yml"]
+"zjlab_agent.measurement.ncu" = ["*.j2"]
+"zjlab_agent.knowledge.references" = ["*.md"]
 "reward_service" = ["contract.md"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 python_files = ["test_*.py", "*_test.py"]
-addopts = "-v --cov=triton_kernel_agent --cov-report=term-missing"
+addopts = "-v --cov=zjlab_agent --cov-report=term-missing"
 
 [tool.ruff]
 extend-exclude = [
@@ -84,6 +86,7 @@ extend-exclude = [
     "compose_out",
     "kernels_out",
     "triton_kernel_logs",
+    "kernel_generation_logs",
     "coverage_*",
     "compose_out_auto",
     "KernelBench",

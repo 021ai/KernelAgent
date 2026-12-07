@@ -9,9 +9,9 @@ import argparse
 import json
 from pathlib import Path
 
-from triton_kernel_agent.experience import SQLiteExperienceStore
-from triton_kernel_agent.experience import build_operator_signature
-from triton_kernel_agent.experience.experiment_db import (
+from zjlab_agent.experience import SQLiteExperienceStore
+from zjlab_agent.experience import build_operator_signature
+from zjlab_agent.experience.experiment_db import (
     lesson_report,
     record_bundle,
     run_report,
@@ -76,14 +76,14 @@ def main(argv: list[str] | None = None) -> int:
     store = SQLiteExperienceStore(args.db)
     with store._connect() as connection:
         if args.command == "merge-proposals":
-            from triton_kernel_agent.experience.consolidation import proposals
+            from zjlab_agent.experience.consolidation import proposals
             output = proposals(connection)
         elif args.command == "merge-claims":
-            from triton_kernel_agent.experience.consolidation import review_merge
+            from zjlab_agent.experience.consolidation import review_merge
             review_merge(connection,args.source_id,args.target_id,reviewer=args.reviewer,reason=args.reason)
             output = {"aliased":args.source_id,"canonical":args.target_id}
         elif args.command == "unmerge-claim":
-            from triton_kernel_agent.experience.consolidation import review_unmerge
+            from zjlab_agent.experience.consolidation import review_unmerge
             changed=review_unmerge(connection,args.source_id,reviewer=args.reviewer,reason=args.reason)
             output = {"source_id":args.source_id,"alias_revoked":changed,"raw_evidence_unchanged":True}
         elif args.command == "record":

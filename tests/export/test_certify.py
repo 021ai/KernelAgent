@@ -10,14 +10,14 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from triton_kernel_agent.experience.experiment_db import initialize
-from triton_kernel_agent.experience.export.certify import (
+from zjlab_agent.experience.experiment_db import initialize
+from zjlab_agent.experience.export.certify import (
     DELIVERY_BEST_KERNEL,
     DELIVERY_PARENT_REF,
     certify_rate_report,
     certify_samples,
 )
-from triton_kernel_agent.experience.export.models import (
+from zjlab_agent.experience.export.models import (
     REASON_GAIN_NOT_ROBUST,
     REASON_MERE_RETRIEVAL,
     REASON_NO_DELIVERY,

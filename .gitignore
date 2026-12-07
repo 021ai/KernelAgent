@@ -115,6 +115,7 @@ cython_debug/
 
 # ZJlabAgent specific
 triton_kernel_logs/
+kernel_generation_logs/
 *.log
 session_*/
 worker_*/

@@ -5,9 +5,9 @@ import json
 import tempfile
 from pathlib import Path
 
-from triton_kernel_agent.experience.format.sft import render_sft_translation
-from triton_kernel_agent.experience.format.rl import render_rl_prompt
-from triton_kernel_agent.experience.format.validate import validate_output_files
+from zjlab_agent.experience.format.sft import render_sft_translation
+from zjlab_agent.experience.format.rl import render_rl_prompt
+from zjlab_agent.experience.format.validate import validate_output_files
 from tests.format.conftest import FakeCertifiedSample, FakeContract
 
 

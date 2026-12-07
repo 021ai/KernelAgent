@@ -162,7 +162,7 @@ def run_offline_loop(manifest_path: Path, out_dir: Path) -> OfflineResults:
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    from triton_kernel_agent.opt_worker import OptimizationWorker
+    from zjlab_agent.optimization.candidate_evaluation import OptimizationWorker
 
     results: list[OfflineResult] = []
     for cand in manifest.candidates:

@@ -29,49 +29,61 @@ history to a JSON database for analysis and resumption.
 import argparse
 import json
 import math
-import os
 import sys
 from pathlib import Path
 
 from dotenv import load_dotenv
-from triton_kernel_agent.opt_manager import OptimizationManager
-from triton_kernel_agent.kernel_backend import KernelBundle, extract_kernel_bundle
 
-sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from zjlab_agent.optimization.search_session import OptimizationManager
+from zjlab_agent.artifacts.bundles import MUSA_SOURCE_FILES, write_bundle_files
+from zjlab_agent.backend_registry import KernelBundle, extract_kernel_bundle
+
 load_dotenv()
 
 # Hardcoded config directory relative to this script.
 _CONFIGS_DIR = Path(__file__).resolve().parent / "configs"
 
 
-def _discover_strategies() -> list[str]:
-    """Discover available strategies from yaml files in the configs directory."""
-    return sorted(p.stem for p in _CONFIGS_DIR.glob("*.yaml"))
+def _strategy_configs(selection: str) -> list[tuple[str, Path]]:
+    if selection != "all":
+        return [(selection, _CONFIGS_DIR / f"{selection}.yaml")]
+    configs = sorted(_CONFIGS_DIR.glob("*.yaml"), key=lambda path: path.stem)
+    return [(path.stem, path) for path in configs]
 
 
-def _run_strategy(
+def _print_section(title: str, *, leading_blank: bool = True) -> None:
+    border = "=" * 80
+    prefix = "\n" if leading_blank else ""
+    print(f"{prefix}{border}\n{title}\n{border}")
+
+
+def _optimize_with_config(
     strategy: str,
+    config_path: Path,
     kernel_code: str,
     problem_file: Path,
     test_code: str,
     log_dir: Path,
     max_rounds: int | None = None,
+    model: str | None = None,
 ) -> dict:
     """Run a single strategy using its config file."""
-    config_path = _CONFIGS_DIR / f"{strategy}.yaml"
     if not config_path.exists():
         print(f"ERROR: config not found: {config_path}")
         sys.exit(1)
 
-    print("\n" + "=" * 80)
-    print(f"{strategy.upper()} OPTIMIZATION")
-    print("=" * 80)
+    _print_section(f"{strategy.upper()} OPTIMIZATION")
     print(f"Config: {config_path}")
 
+    strategy_directory = log_dir / strategy
+    model_override = {"openai_model": model} if model else {}
     manager = OptimizationManager(
         config=str(config_path),
-        log_dir=log_dir / strategy,
-        database_path=log_dir / strategy / "program_db.json",
+        log_dir=strategy_directory,
+        database_path=strategy_directory / "program_db.json",
+        **model_override,
     )
 
     return manager.run_optimization(
@@ -136,19 +148,16 @@ def write_best_kernel(result: dict, strategy_name: str, kernel_dir: Path) -> dic
     if bundle is not None:
         bundle_dir = kernel_dir / "best_bundle"
         bundle_dir.mkdir(parents=True, exist_ok=True)
-        for name, content in bundle.files.items():
-            (bundle_dir / name).write_text(content, encoding="utf-8")
+        write_bundle_files(bundle, bundle_dir)
         paths["best_bundle_dir"] = str(bundle_dir)
     return paths
 
 
 def print_result(result: dict, strategy_name: str, kernel_dir: Path) -> dict:
     """Print optimization result and save the best kernel."""
+    summary = summarize_result(result)
+    _print_section(f"{strategy_name} OPTIMIZATION ({summary['status']})")
     if result["success"]:
-        print()
-        print("=" * 80)
-        print(f"{strategy_name} OPTIMIZATION SUCCESSFUL!")
-        print("=" * 80)
         print(f"Best time: {result['best_time_ms']:.4f} ms")
         print(f"Total rounds: {result['total_rounds']}")
         print(f"Top kernels found: {len(result['top_kernels'])}")
@@ -165,13 +174,9 @@ def print_result(result: dict, strategy_name: str, kernel_dir: Path) -> dict:
         if paths["best_bundle_dir"]:
             print(f"Materialized best bundle at: {paths['best_bundle_dir']}")
     else:
-        print()
-        print("=" * 80)
-        print(f"{strategy_name} OPTIMIZATION FAILED")
-        print("=" * 80)
         print("Check logs for details")
         paths = {"serialized_kernel": None, "best_bundle_dir": None}
-    return {**summarize_result(result), **paths}
+    return {**summary, **paths}
 
 
 def main():
@@ -189,6 +194,10 @@ def main():
         type=int,
         default=5,
         help="Maximum optimization rounds (default: 5)",
+    )
+    parser.add_argument(
+        "--model",
+        help="Override the optimization model from the strategy config",
     )
     parser.add_argument(
         "--kernel-dir",
@@ -220,61 +229,48 @@ def main():
         sys.exit(1)
 
     # Read source files
-    bundle_names = ("kernel.py", "binding.cpp", "kernel.mu", "setup.py")
-    if all((kernel_dir / name).exists() for name in bundle_names):
+    if all((kernel_dir / name).exists() for name in MUSA_SOURCE_FILES):
         kernel_code = KernelBundle(
-            {name: (kernel_dir / name).read_text() for name in bundle_names}
+            {name: (kernel_dir / name).read_text() for name in MUSA_SOURCE_FILES}
         ).render_for_prompt()
     else:
         kernel_code = kernel_file.read_text()
     test_code = test_file.read_text()
 
     # Print header
-    print("=" * 80)
-    print("OptimizationManager - Multi-Strategy Kernel Optimization")
-    print("=" * 80)
+    _print_section("OptimizationManager - Multi-Strategy Kernel Optimization", leading_blank=False)
     print(f"Kernel file: {kernel_file}")
     print(f"Problem file: {problem_file}")
     print(f"Strategy: {args.strategy}")
     print(f"Max rounds: {args.max_rounds}")
     print(f"Log directory: {log_dir}")
 
-    # Run selected strategy
-    if args.strategy == "all":
-        results = {}
-        for strategy in _discover_strategies():
-            results[strategy] = _run_strategy(
-                strategy,
-                kernel_code,
-                problem_file,
-                test_code,
-                log_dir,
-                max_rounds=args.max_rounds,
-            )
-            print_result(results[strategy], strategy.upper(), kernel_dir)
-
-        # Compare results
-        print("\n" + "=" * 80)
-        print("STRATEGY COMPARISON")
-        print("=" * 80)
-        for name, result in results.items():
-            status = "+" if result["success"] else "-"
-            time_str = f"{result['best_time_ms']:.4f}ms" if result["success"] else "N/A"
-            print(f"  {status} {name:15} - Best: {time_str}")
-    else:
-        result = _run_strategy(
-            args.strategy,
+    results = {}
+    for strategy, config_path in _strategy_configs(args.strategy):
+        result = _optimize_with_config(
+            strategy,
+            config_path,
             kernel_code,
             problem_file,
             test_code,
             log_dir,
             max_rounds=args.max_rounds,
+            model=args.model,
         )
-        summary = print_result(result, args.strategy.upper(), kernel_dir)
-        result_json = (args.result_json or kernel_dir / "optimization_result.json").resolve()
-        result_json.parent.mkdir(parents=True, exist_ok=True)
-        result_json.write_text(json.dumps(summary, indent=2), encoding="utf-8")
-        print(f"Optimization result JSON: {result_json}")
+        results[strategy] = result
+        summary = print_result(result, strategy.upper(), kernel_dir)
+        if args.strategy != "all":
+            result_json = (args.result_json or kernel_dir / "optimization_result.json").resolve()
+            result_json.parent.mkdir(parents=True, exist_ok=True)
+            result_json.write_text(json.dumps(summary, indent=2), encoding="utf-8")
+            print(f"Optimization result JSON: {result_json}")
+
+    if args.strategy == "all":
+        _print_section("STRATEGY COMPARISON")
+        for name, result in results.items():
+            status = "+" if result["success"] else "-"
+            time_str = f"{result['best_time_ms']:.4f}ms" if result["success"] else "N/A"
+            print(f"  {status} {name:15} - Best: {time_str}")
 
 
 if __name__ == "__main__":

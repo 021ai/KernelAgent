@@ -87,9 +87,9 @@ def _rmsnorm_nchw_kernel(
     h = h.to(tl.int64)
     offs_w_i64 = offs_w.to(tl.int64)
 
-    # Base offsets for given (n, h)
-    base_nh_x = n * stride_nx + h * stride_hx
-    base_nh_y = n * stride_ny + h * stride_hy
+    # Build the per-lane addresses once and reuse them for both channel passes.
+    input_row = x_ptr + (n * stride_nx + h * stride_hx + offs_w_i64 * stride_wx)
+    output_row = y_ptr + (n * stride_ny + h * stride_hy + offs_w_i64 * stride_wy)
 
     # Accumulator for sum of squares across channels (compute in float32)
     acc = tl.zeros([BLOCK_W], dtype=tl.float32)
@@ -97,11 +97,9 @@ def _rmsnorm_nchw_kernel(
     # First pass: accumulate sum of squares along C
     # Use a dynamic loop since C is provided at runtime.
     for c in tl.range(0, C):
-        c_i64 = c.to(tl.int64)
-        x_offsets = base_nh_x + c_i64 * stride_cx + offs_w_i64 * stride_wx
-        x_vals = tl.load(x_ptr + x_offsets, mask=mask_w, other=0.0)
-        x_f32 = x_vals.to(tl.float32)
-        acc += x_f32 * x_f32
+        channel = c.to(tl.int64)
+        values = tl.load(input_row + channel * stride_cx, mask=mask_w, other=0.0).to(tl.float32)
+        acc += values * values
 
     # Compute inverse RMS: inv_rms = 1 / sqrt(mean(x^2) + eps)
     # mean is acc / C
@@ -111,67 +109,65 @@ def _rmsnorm_nchw_kernel(
 
     # Second pass: normalize and store
     for c in tl.range(0, C):
-        c_i64 = c.to(tl.int64)
-        x_offsets = base_nh_x + c_i64 * stride_cx + offs_w_i64 * stride_wx
-        y_offsets = base_nh_y + c_i64 * stride_cy + offs_w_i64 * stride_wy
-        x_vals = tl.load(x_ptr + x_offsets, mask=mask_w, other=0.0)
-        x_f32 = x_vals.to(tl.float32)
-        y_f32 = x_f32 * inv_rms
-        y_vals = y_f32.to(x_vals.dtype)
-        tl.store(y_ptr + y_offsets, y_vals, mask=mask_w)
+        channel = c.to(tl.int64)
+        values = tl.load(input_row + channel * stride_cx, mask=mask_w, other=0.0)
+        normalized = (values.to(tl.float32) * inv_rms).to(values.dtype)
+        tl.store(output_row + channel * stride_cy, normalized, mask=mask_w)
 
 
 def _parse_kernel_args(x, args, kwargs):
-    """
-    Parse flexible arguments from the test harness.
-    Returns:
-      eps (float), num_features (int or None), out_tensor (Tensor or None)
-    """
-    # Defaults
-    eps = kwargs.pop("eps", None)
-    num_features = kwargs.pop("num_features", None)
-    # Some tests may pass `features=...`
-    if "features" in kwargs and num_features is None:
-        num_features = kwargs.pop("features")
-    # Accept multiple possible output keywords
-    out = kwargs.pop("out", None)
-    if out is None:
-        out = kwargs.pop("output", None)
-    if out is None:
-        out = kwargs.pop("y", None)
-    if out is None:
-        out = kwargs.pop("dst", None)
+    """Resolve epsilon, the optional channel check, and the first supplied output alias."""
+    epsilon = kwargs.pop("eps", None)
+    features = kwargs.pop("num_features", None)
+    if features is None:
+        features = kwargs.pop("features", None)
 
-    # Handle positional args: could be (eps), (features), or (eps, features)
+    output = None
+    for name in ("out", "output", "y", "dst"):
+        output = kwargs.pop(name, None)
+        if output is not None:
+            break
+
     if len(args) == 1:
-        a0 = args[0]
-        if isinstance(a0, (int,)) and num_features is None:
-            num_features = int(a0)
-        else:
-            # assume eps
-            if eps is None:
-                eps = float(a0)
+        value, = args
+        if features is None and isinstance(value, int):
+            features = int(value)
+        elif epsilon is None:
+            epsilon = float(value)
     elif len(args) == 2:
-        a0, a1 = args
-        # try to identify by types
-        if isinstance(a0, (float,)) or not isinstance(a0, (int,)):
-            # assume eps first, features second
-            if eps is None:
-                eps = float(a0)
-            if num_features is None and isinstance(a1, (int,)):
-                num_features = int(a1)
+        first, second = args
+        if isinstance(first, int):
+            if features is None:
+                features = int(first)
+            if epsilon is None:
+                epsilon = float(second)
         else:
-            # assume features first, eps second
-            if num_features is None:
-                num_features = int(a0)
-            if eps is None:
-                eps = float(a1)
+            if epsilon is None:
+                epsilon = float(first)
+            if features is None and isinstance(second, int):
+                features = int(second)
 
-    # Finalize defaults
-    if eps is None:
-        eps = 1e-5
-    # num_features can be None; we will infer from x.shape[1]
-    return eps, num_features, out
+    return 1e-5 if epsilon is None else epsilon, features, output
+
+
+def _launch_rmsnorm(source: torch.Tensor, destination: torch.Tensor, epsilon: float) -> None:
+    batch, channels, height, width = source.shape
+    block_width = 256
+    grid = (triton.cdiv(width, block_width), batch * height)
+    _rmsnorm_nchw_kernel[grid](
+        source,
+        destination,
+        batch,
+        channels,
+        height,
+        width,
+        *source.stride(),
+        *destination.stride(),
+        float(epsilon),
+        BLOCK_W=block_width,
+        num_warps=4,
+        num_stages=2,
+    )
 
 
 def kernel_function(x, *args, **kwargs):
@@ -198,7 +194,7 @@ def kernel_function(x, *args, **kwargs):
       - kernel_function(x, out=prealloc), kernel_function(x, output=...), y=..., dst=...
 
     Args:
-      x: CUDA tensor with shape (N, C, H, W). Dtype: float16 or bfloat16 recommended.
+      x: MUSA tensor with shape (N, C, H, W). Dtype: float16 or bfloat16 recommended.
       eps: small epsilon for numerical stability (default 1e-5)
       num_features: expected C; if provided, validated against x.shape[1]
       out/output/y/dst: optional output tensor. If omitted, operation runs in-place on x.
@@ -220,10 +216,10 @@ def kernel_function(x, *args, **kwargs):
 
     eps, num_features, out = _parse_kernel_args(x, args, kwargs)
 
-    N, C, H, W = x.shape
-    if num_features is not None and int(num_features) != C:
+    channels = x.shape[1]
+    if num_features is not None and int(num_features) != channels:
         raise ValueError(
-            f"num_features ({num_features}) does not match input channels ({C})."
+            f"num_features ({num_features}) does not match input channels ({channels})."
         )
 
     # Setup output tensor. If not provided, do in-place to save memory (huge tensors in the test).
@@ -239,36 +235,5 @@ def kernel_function(x, *args, **kwargs):
             )
         y = out
 
-    # Strides in elements
-    sx0, sx1, sx2, sx3 = x.stride()
-    sy0, sy1, sy2, sy3 = y.stride()
-
-    # Kernel launch configuration
-    # Tile along W for coalesced access
-    BLOCK_W = 256
-    grid = (triton.cdiv(W, BLOCK_W), N * H)
-
-    # Launch kernel
-    _rmsnorm_nchw_kernel[grid](
-        x,
-        y,
-        N,
-        C,
-        H,
-        W,
-        sx0,
-        sx1,
-        sx2,
-        sx3,
-        sy0,
-        sy1,
-        sy2,
-        sy3,
-        float(eps),
-        BLOCK_W=BLOCK_W,
-        num_warps=4,
-        num_stages=2,
-    )
-
-    # Return result tensor. If in-place, return x to satisfy callers expecting a Tensor.
+    _launch_rmsnorm(x, y, eps)
     return y

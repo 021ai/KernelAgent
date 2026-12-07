@@ -6,7 +6,7 @@ from types import ModuleType, SimpleNamespace
 import pytest
 import torch
 
-from triton_kernel_agent.opt_worker_component.profiling.ncu_wrapper_factory import (
+from zjlab_agent.optimization.components.profiling.ncu_wrapper_factory import (
     NCUWrapperFactory,
 )
 

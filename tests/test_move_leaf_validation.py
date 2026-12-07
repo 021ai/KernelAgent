@@ -12,7 +12,7 @@ requires_grad assignment, shadowed move) stay rejected.
 
 import pytest
 
-from triton_kernel_agent.test_validation import validate_test_autograd
+from zjlab_agent.test_validation import validate_test_autograd
 
 
 # move(..., gradients=True) result.

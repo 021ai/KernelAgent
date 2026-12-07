@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from tests.gate_protocol.corpus import build_gate_sample_set  # noqa: E402
 from tests.gate_protocol.test_corpus import _noop_seat  # noqa: E402
-from triton_kernel_agent.gate_consistency import (  # noqa: E402
+from zjlab_agent.gate_consistency import (  # noqa: E402
     Verdict,
     assert_consistent,
     run_consistency_matrix,

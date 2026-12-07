@@ -1,4 +1,5 @@
 # Copyright (c) Meta Platforms, Inc. and affiliates.
+# Modified for ZJlabAgent. See repository history for changes.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -12,71 +13,65 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Anthropic provider implementation."""
+"""Provide Anthropic completions for the generation and verification stages."""
 
-from .base import BaseProvider, LLMResponse
+from typing import Any
+
+from .base import (
+    ChatMessages, DEFAULT_COMPLETION_TOKENS, LLMResponse, ProfiledProvider, ProviderProfile, sample_independently,
+)
+from .sdk_client import SDKProvider
 from .env_config import configure_proxy_environment
 
 try:
     from anthropic import Anthropic
-
-    ANTHROPIC_AVAILABLE = True
 except ImportError:
-    ANTHROPIC_AVAILABLE = False
     Anthropic = None
 
+ANTHROPIC_AVAILABLE = Anthropic is not None
 
-class AnthropicProvider(BaseProvider):
-    """Anthropic API provider."""
 
-    def __init__(self):
-        self._original_proxy_env = None
-        super().__init__()
+class AnthropicProvider(ProfiledProvider, SDKProvider):
+    """Send the existing single-turn prompt through the Anthropic Messages API."""
 
-    def _initialize_client(self) -> None:
-        api_key = self._get_api_key("ANTHROPIC_API_KEY")
-        if ANTHROPIC_AVAILABLE and api_key:
-            # Configure proxy using centralized utility function
-            self._original_proxy_env = configure_proxy_environment()
+    profile = ProviderProfile("anthropic", "Anthropic", "ANTHROPIC_API_KEY")
 
-            # Initialize client (proxy configured via environment variables)
-            self.client = Anthropic(api_key=api_key)
+    api_key_env = profile.api_key_variable
+    client_environment = (api_key_env,)
+
+    def _sdk_dependencies(self):
+        factory = Anthropic if ANTHROPIC_AVAILABLE else None
+        return factory, configure_proxy_environment
+
+    def _message_request(
+        self, model: str, messages: ChatMessages, options: dict[str, Any],
+    ) -> dict[str, Any]:
+        limit = self.get_max_tokens_limit(model)
+        last_content = messages[-1]["content"] if messages else ""
+        return {
+            "model": model,
+            "messages": [{"role": "user", "content": last_content}],
+            "max_tokens": min(options.get("max_tokens", DEFAULT_COMPLETION_TOKENS), limit),
+            "temperature": options.get("temperature", 0.7),
+        }
 
     def get_response(
-        self, model_name: str, messages: list[dict[str, str]], **kwargs
+        self, model_name: str, messages: ChatMessages, **kwargs
     ) -> LLMResponse:
         if not self.is_available():
             raise RuntimeError("Anthropic client not available")
-
-        user_content = messages[-1]["content"] if messages else ""
-        response = self.client.messages.create(
-            model=model_name,
-            max_tokens=min(
-                kwargs.get("max_tokens", 8192), self.get_max_tokens_limit(model_name)
-            ),
-            temperature=kwargs.get("temperature", 0.7),
-            messages=[{"role": "user", "content": user_content}],
-        )
-
-        return LLMResponse(
-            content=response.content[0].text, model=model_name, provider=self.name
-        )
+        reply = self.client.messages.create(**self._message_request(model_name, messages, kwargs))
+        for block in reply.content:
+            text = getattr(block, "text", None)
+            if isinstance(text, str):
+                return LLMResponse(content=text, model=model_name, provider=self.name)
+        raise RuntimeError("Anthropic returned no text content")
 
     def get_multiple_responses(
-        self, model_name: str, messages: list[dict[str, str]], n: int = 1, **kwargs
+        self, model_name: str, messages: ChatMessages, n: int = 1, **kwargs
     ) -> list[LLMResponse]:
-        return [
-            self.get_response(
-                model_name,
-                messages,
-                temperature=kwargs.get("temperature", 0.7) + i * 0.1,
-            )
-            for i in range(n)
-        ]
-
-    def is_available(self) -> bool:
-        return ANTHROPIC_AVAILABLE and self.client is not None
-
-    @property
-    def name(self) -> str:
-        return "anthropic"
+        start_temperature = kwargs.get("temperature", 0.7)
+        return sample_independently(
+            self.get_response, model_name, messages, n,
+            lambda index: {"temperature": start_temperature + index * 0.1},
+        )

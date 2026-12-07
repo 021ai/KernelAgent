@@ -17,13 +17,16 @@
 """Tests for PlatformConfig module."""
 
 import os
+from importlib import import_module
 import sys
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from triton_kernel_agent.platform_config import (
+from zjlab_agent.platform_config import (
     DEFAULT_PLATFORM,
     PLATFORMS,
     get_platform,
@@ -31,176 +34,162 @@ from triton_kernel_agent.platform_config import (
 )
 
 
-class TestGetPlatform:
-    """Tests for the get_platform() function."""
-
-    def test_get_platform_xpu(self):
-        """get_platform('xpu') should return XPU config."""
-        config = get_platform("xpu")
-        assert config.name == "xpu"
-        assert config.device_string == "xpu"
-
-    def test_get_platform_musa(self):
-        config = get_platform("musa")
-        assert config.device_string == "musa"
-        assert config.torch_namespace == "musa"
-
-    def test_get_platform_invalid_raises_valueerror(self):
-        """get_platform() with invalid name should raise ValueError."""
-        with pytest.raises(ValueError) as exc_info:
-            get_platform("invalid_platform")
-        assert "Unknown platform" in str(exc_info.value)
-        assert "invalid_platform" in str(exc_info.value)
-
-    def test_get_platform_error_shows_available(self):
-        """ValueError message should list available platforms."""
-        with pytest.raises(ValueError) as exc_info:
-            get_platform("nonexistent")
-        error_msg = str(exc_info.value)
-        assert "cuda" in error_msg
-        assert "xpu" in error_msg
-
-    def test_get_platform_case_sensitive(self):
-        """Platform names should be case-sensitive."""
-        with pytest.raises(ValueError):
-            get_platform("CUDA")
-        with pytest.raises(ValueError):
-            get_platform("Xpu")
+@pytest.mark.parametrize(
+    ("legacy", "implementation"),
+    [
+        ("backend_registry", "backends"),
+        ("platform_config", "devices"),
+        ("torch_platform", "torch_runtime"),
+        ("config_options", "options"),
+    ],
+)
+def test_legacy_target_imports_share_module_state(legacy, implementation):
+    assert import_module(f"zjlab_agent.{legacy}") is import_module(
+        f"zjlab_agent.targets.{implementation}"
+    )
 
 
-class TestGetPlatformChoices:
-    """Tests for the get_platform_choices() function."""
-
-    def test_get_platform_choices_contains_cuda_and_xpu(self):
-        """Choices should include both cuda and xpu."""
-        choices = get_platform_choices()
-        assert "cuda" in choices
-        assert "xpu" in choices
-
-    def test_get_platform_choices_is_sorted(self):
-        """Choices should be sorted alphabetically."""
-        choices = get_platform_choices()
-        assert choices == sorted(choices)
-
-    def test_get_platform_choices_matches_platforms_registry(self):
-        """Choices should match PLATFORMS registry keys."""
-        choices = get_platform_choices()
-        assert set(choices) == set(PLATFORMS.keys())
+@pytest.mark.parametrize(
+    ("legacy", "canonical"),
+    [
+        ("optimization.components.searching.history.models", "optimization.search.archive.models"),
+        ("optimization.components.searching.strategy.beam_search", "optimization.search.policies.beam_search"),
+        ("optimization.components.searching.sampling.sampler", "optimization.search.legacy.sampling.sampler"),
+        ("optimization.components.searching.mutation.mutator", "optimization.search.legacy.mutation.mutator"),
+        ("optimization.components.benchmarking.device_events", "measurement.benchmark.device_events"),
+        ("optimization.components.profiling.ncu_wrapper_factory", "measurement.ncu.ncu_wrapper_factory"),
+        ("performance.roofline.ncu_roofline", "diagnostics.roofline.ncu_roofline"),
+        ("performance.database.code_samples", "knowledge.triton_examples"),
+    ],
+)
+def test_relocated_workflow_imports_share_implementations(legacy, canonical):
+    assert import_module(f"zjlab_agent.{legacy}") is import_module(f"zjlab_agent.{canonical}")
 
 
-class TestPlatformConfigs:
-    """Tests for CUDA and XPU platform configurations."""
+def test_cuda_device_discovery_preserves_order_and_falls_back(monkeypatch):
+    from zjlab_agent.platform import device_visibility
 
-    def test_cuda_device_string(self):
-        """CUDA device_string should be 'cuda'."""
-        config = get_platform("cuda")
-        assert config.device_string == "cuda"
+    query = Mock(return_value=SimpleNamespace(stdout="5\n2\n"))
+    monkeypatch.setattr(device_visibility.subprocess, "run", query)
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", " 3,1, ")
+    assert device_visibility.cuda_device_ids() == [3, 1]
+    query.assert_not_called()
 
-    def test_cuda_has_empty_guidance(self):
-        """CUDA should have empty guidance (no special instructions needed)."""
-        config = get_platform("cuda")
-        assert config.guidance_block == ""
-        assert config.kernel_guidance == ""
-
-    def test_cuda_has_no_hacks_to_strip(self):
-        """CUDA should have no CUDA hacks to strip."""
-        config = get_platform("cuda")
-        assert config.cuda_hacks_to_strip == ()
-
-    def test_xpu_has_guidance_block(self):
-        """XPU should have non-empty guidance block mentioning xpu."""
-        config = get_platform("xpu")
-        assert config.guidance_block != ""
-        assert "xpu" in config.guidance_block.lower()
-
-    def test_xpu_guidance_warns_against_cuda(self):
-        """XPU guidance should warn against using cuda."""
-        config = get_platform("xpu")
-        assert "cuda" in config.guidance_block.lower()
-
-    def test_xpu_has_kernel_guidance(self):
-        """XPU should have kernel-specific guidance."""
-        config = get_platform("xpu")
-        assert config.kernel_guidance != ""
-
-    def test_xpu_has_cuda_hacks_to_strip(self):
-        """XPU should have CUDA hacks to strip from generated code."""
-        config = get_platform("xpu")
-        assert len(config.cuda_hacks_to_strip) > 0
-        assert isinstance(config.cuda_hacks_to_strip, tuple)
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "GPU-uuid")
+    assert device_visibility.cuda_device_ids() == [5, 2]
+    query.return_value.stdout = "invalid"
+    assert device_visibility.cuda_device_ids() == [0]
+    query.side_effect = FileNotFoundError
+    assert device_visibility.cuda_device_ids() == [0]
 
 
-class TestDefaultPlatform:
-    """Tests for default platform behavior."""
-
-    def test_default_platform_is_cuda(self):
-        """DEFAULT_PLATFORM should be 'cuda'."""
-        assert DEFAULT_PLATFORM == "cuda"
-
-    def test_default_platform_is_valid(self):
-        """DEFAULT_PLATFORM should be a valid platform."""
-        config = get_platform(DEFAULT_PLATFORM)
-        assert config is not None
-        assert config.name == DEFAULT_PLATFORM
+def test_platform_choices_and_default_follow_registry():
+    choices = get_platform_choices()
+    assert choices == sorted(PLATFORMS)
+    assert {"cuda", "musa", "xpu"} <= set(choices)
+    assert DEFAULT_PLATFORM == "cuda"
+    assert get_platform(DEFAULT_PLATFORM).name == DEFAULT_PLATFORM
 
 
-class TestPlatformRegistry:
-    """Tests for the PLATFORMS registry."""
-
-    def test_platform_names_match_keys(self):
-        """Each PlatformConfig.name should match its registry key."""
-        for key, config in PLATFORMS.items():
-            assert config.name == key
-
-    def test_all_platforms_accessible(self):
-        """All platforms in registry should be accessible via get_platform."""
-        for name in get_platform_choices():
-            config = get_platform(name)
-            assert config.name == name
-        assert config.device_string in ["cuda", "musa", "xpu"]
-
-
-class TestEdgeCases:
-    """Edge case tests."""
-
-    def test_empty_string_platform_raises(self):
-        """Empty string should raise ValueError."""
-        with pytest.raises(ValueError):
-            get_platform("")
-
-    def test_none_platform_raises(self):
-        """None should raise appropriate error."""
-        with pytest.raises((ValueError, TypeError)):
-            get_platform(None)
-
-    def test_whitespace_platform_raises(self):
-        """Whitespace-only string should raise ValueError."""
-        with pytest.raises(ValueError):
-            get_platform("   ")
-
-    def test_platform_with_extra_whitespace_raises(self):
-        """Platform name with whitespace should raise ValueError."""
-        with pytest.raises(ValueError):
-            get_platform(" cuda ")
-
-
-@pytest.mark.parametrize("platform_name", ["cuda", "musa", "xpu"])
-def test_all_platforms_have_consistent_structure(platform_name):
-    """All platforms should have consistent field types."""
+@pytest.mark.parametrize("platform_name", get_platform_choices())
+def test_platform_config_preserves_device_contract(platform_name):
     config = get_platform(platform_name)
-    assert isinstance(config.name, str)
-    assert isinstance(config.device_string, str)
+    assert config is PLATFORMS[platform_name]
+    assert config.name == config.device_string == config.torch_namespace == platform_name
     assert isinstance(config.guidance_block, str)
     assert isinstance(config.kernel_guidance, str)
     assert isinstance(config.cuda_hacks_to_strip, tuple)
 
 
 @pytest.mark.parametrize("platform_name", ["cuda", "musa", "xpu"])
-def test_platform_name_equals_device_string(platform_name):
-    """Platform name should equal device string for simplicity."""
+def test_platform_guidance_matches_device_requirements(platform_name):
     config = get_platform(platform_name)
-    assert config.name == config.device_string
+    if platform_name == "cuda":
+        assert config.guidance_block == config.kernel_guidance == ""
+        assert config.cuda_hacks_to_strip == ()
+    else:
+        assert platform_name in config.guidance_block.lower()
+        assert "cuda" in config.guidance_block.lower()
+        assert config.kernel_guidance
+        assert config.cuda_hacks_to_strip
 
+
+@pytest.mark.parametrize("name", ["invalid_platform", "nonexistent", "CUDA", "Xpu", "", "   ", " cuda ", None])
+def test_platform_lookup_rejects_invalid_names_and_lists_choices(name):
+    with pytest.raises(ValueError) as exc_info:
+        get_platform(name)
+    message = str(exc_info.value)
+    assert f"Unknown platform '{name}'" in message
+    assert all(choice in message for choice in get_platform_choices())
+
+
+def test_registry_loads_registrations_in_order_and_preserves_overrides():
+    from zjlab_agent.platform.registry import PlatformRegistry
+
+    registry = PlatformRegistry([
+        ("verifier", "fixture", lambda: "prior"),
+        ("benchmarker", "fixture", lambda: "measure"),
+        ("verifier", "fixture", lambda: "latest"),
+    ])
+    assert registry.list_components() == ["benchmarker", "verifier"]
+    assert registry.create("verifier", "fixture") == "latest"
+    assert not registry.has("unregistered", "fixture")
+    assert registry.list_implementations("unregistered") == []
+    assert registry.list_components() == ["benchmarker", "verifier"]
+
+
+def test_worker_components_keep_explicit_override_without_building_other_factory(monkeypatch):
+    from importlib import import_module
+    from zjlab_agent.optimization.candidate_evaluation import OptimizationWorker
+
+    platform_registry = import_module("zjlab_agent.platform.registry")
+    registry = platform_registry.PlatformRegistry()
+
+    def should_not_construct():
+        raise AssertionError("replaced factory was called")
+
+    registry.register("profiler", "configured", should_not_construct)
+    registry.register("roofline_analyzer", "configured", lambda gpu_name: [gpu_name])
+    monkeypatch.setattr(platform_registry, "registry", registry)
+
+    worker = OptimizationWorker.__new__(OptimizationWorker)
+    supplied = object()
+    worker._platform = {"profiler": supplied}
+    worker._platform_config = {"profiler": "configured", "roofline_analyzer": "configured"}
+    worker.logger = worker.log_dir = worker.artifact_dir = worker.ncu_bin_path = None
+    worker.profiling_semaphore = worker.openai_model = worker.roofline_config = None
+    worker.gpu_name = "fixture GPU"
+    worker.num_bottlenecks_to_request = 1
+
+    worker._resolve_platform_config()
+    assert worker._platform == {"profiler": supplied, "roofline_analyzer": ["fixture GPU"]}
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
+
+
+def test_platform_import_and_registry_listing_defer_backend_loading():
+    import subprocess
+    import sys
+
+    script = """
+import sys
+import zjlab_agent.platform as platform
+
+prefix = 'zjlab_agent.platform.'
+families = ('nvidia', 'musa', 'noop')
+assert not any(prefix + family in sys.modules for family in families)
+assert platform.registry.list_implementations('specs_provider') == ['musa', 'noop', 'nvidia']
+assert 'NvidiaVerifier' in dir(platform) and 'NoOpVerifier' in platform.__all__
+assert not any(prefix + family in sys.modules for family in families)
+instance = platform.registry.create('specs_provider', 'musa', unused=True)
+assert type(instance).__name__ == 'MusaAcceleratorSpecsProvider'
+assert prefix + 'musa' in sys.modules
+assert prefix + 'nvidia' not in sys.modules
+from zjlab_agent.platform import NvidiaVerifier
+from zjlab_agent.platform.nvidia import NvidiaVerifier as implementation
+assert NvidiaVerifier is implementation
+assert prefix + 'noop' not in sys.modules
+"""
+    result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stderr

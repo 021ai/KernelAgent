@@ -10,6 +10,8 @@ high_reasoning_effort: false
 
 benchmark_warmup: 5
 benchmark_repeat: 20
+# A native extension build on MUSA can exceed the generic test timeout.
+test_timeout_s: 180
 divergence_threshold: 50.0
 target_platform: musa
 kernel_backend: musa
@@ -27,6 +29,6 @@ platform:
   rag_prescriber: musa
 
 templates:
-  kernel_optimization: triton_kernel_agent/templates/musa_kernel_optimization.j2
-  reflexion_prompt: triton_kernel_agent/templates/reflexion_prompt.j2
-  triton_guidelines: triton_kernel_agent/templates/musa_guidelines.j2
+  kernel_optimization: zjlab_agent/templates/musa_kernel_optimization.j2
+  reflexion_prompt: zjlab_agent/templates/reflexion_prompt.j2
+  triton_guidelines: zjlab_agent/templates/musa_guidelines.j2

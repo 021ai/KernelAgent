@@ -13,7 +13,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from triton_kernel_agent.gate_protocol import (  # noqa: E402
+from zjlab_agent.gate_protocol import (  # noqa: E402
     PASS_REGEX,
     SENTINEL,
     VALIDATOR_KINDS,

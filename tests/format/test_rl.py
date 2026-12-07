@@ -1,7 +1,7 @@
 """M2.4-T3: RL record contract + parent group."""
 from __future__ import annotations
 
-from triton_kernel_agent.experience.format.rl import render_rl_prompt, DEFAULT_GROUP_SIZE
+from zjlab_agent.experience.format.rl import render_rl_prompt, DEFAULT_GROUP_SIZE
 from tests.format.conftest import FakeCertifiedSample, FakeContract
 
 

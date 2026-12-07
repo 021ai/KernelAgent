@@ -72,6 +72,7 @@ from dotenv import load_dotenv
 load_dotenv(Path.cwd() / ".env")
 print(os.getenv("NUM_KERNEL_SEEDS", "1"))
 print(os.getenv("MAX_REFINEMENT_ROUNDS", "10"))
+print(os.getenv("OPENAI_MODEL") or "deepseek-chat")
 PY
 )
 KERNEL_SEEDS="${KERNEL_SEEDS:-${ENV_DEFAULTS[0]}}"
@@ -84,6 +85,7 @@ for value in "$KERNEL_SEEDS" "$GENERATION_ROUNDS" "$OPTIMIZATION_ROUNDS"; do
     }
 done
 export KERNEL_SEEDS GENERATION_ROUNDS OPTIMIZATION_ROUNDS
+export OPENAI_MODEL="${ENV_DEFAULTS[2]}"
 if [[ -n "$REASONING_EFFORT" ]]; then
     case "$REASONING_EFFORT" in
         none|low|medium|high|xhigh|max) ;;
@@ -150,7 +152,7 @@ section '2. AutoRoute static evidence'
 python3 - <<'PY'
 import os
 from pathlib import Path
-from Fuser.auto_agent import analyze_problem_code
+from zjlab_agent.fusion.routing import analyze_problem_code
 
 problem = Path(os.environ["PROBLEM_FILE"])
 analysis = analyze_problem_code(problem.read_text(encoding="utf-8"))
@@ -169,14 +171,15 @@ fi
 
 if [[ -z "$REUSE_GENERATED" ]]; then
     section '3. LLM AutoRoute -> generate -> compile -> numerical verification'
-    python3 - <<'PY'
+    # Use -c so spawned MUSA workers do not try to reload <stdin>.
+    python3 -c "$(cat <<'PY'
 import json
 import os
 import shutil
 from pathlib import Path
 
 from dotenv import load_dotenv
-from Fuser.auto_agent import AutoKernelRouter
+from zjlab_agent.fusion.routing import AutoKernelRouter
 
 load_dotenv(Path.cwd() / ".env")
 problem = Path(os.environ["PROBLEM_FILE"]).resolve()
@@ -236,6 +239,7 @@ shutil.copy2(test_source, runtime / "test.py")
 print(f"Generated runtime bundle: {runtime}")
 print("Bundle files:", ", ".join(required))
 PY
+)"
 else
     section '3. Reuse verified generated Kernel bundle'
     python3 - <<'PY'
@@ -289,6 +293,7 @@ RUN_STARTED_AT="$(date -u +%Y-%m-%dT%H:%M:%S+00:00)"
 export RUN_STARTED_AT
 python3 examples/run_opt_manager.py \
     --strategy musa \
+    --model "$OPENAI_MODEL" \
     --kernel-dir "$DEMO_WORKDIR" \
     --max-rounds "$OPTIMIZATION_ROUNDS" \
     --result-json "$DEMO_WORKDIR/optimization_result.json"
@@ -302,7 +307,7 @@ import sqlite3
 from pathlib import Path
 
 from dotenv import load_dotenv
-from triton_kernel_agent.experience import build_operator_signature
+from zjlab_agent.experience import build_operator_signature
 
 load_dotenv(Path.cwd() / ".env")
 runtime = Path(os.environ["DEMO_WORKDIR"])
@@ -334,30 +339,31 @@ if matches:
     bottleneck, sol_text = matches[-1]
     sol_pct = float(sol_text)
 
-experience_db = Path(".kernelagent/experiences.sqlite3")
+experience_db = Path(os.getenv("KERNEL_AGENT_EXPERIENCE_DB", ".kernelagent/experiences.sqlite3"))
 row = None
 verified_seed_count = 0
 problem_code = (runtime / "problem.py").read_text(encoding="utf-8")
 signature = build_operator_signature(problem_code)
 if experience_db.is_file():
-    connection = sqlite3.connect(f"file:{experience_db}?mode=ro", uri=True)
+    connection = sqlite3.connect(f"{experience_db.resolve().as_uri()}?mode=ro", uri=True)
     connection.row_factory = sqlite3.Row
     row = connection.execute(
         """SELECT id, semantic_type, outcome, verified, action, bottleneck,
                   baseline_time_ms, kernel_time_ms, improvement_pct, created_at
-           FROM experiences
+           FROM experience_cases
            WHERE platform='musa' AND kernel_backend='musa'
              AND signature_digest=? AND datetime(created_at) >= datetime(?)
            ORDER BY created_at DESC LIMIT 1""",
         (signature.digest, os.environ["RUN_STARTED_AT"]),
     ).fetchone()
     verified_seed_count = connection.execute(
-        """SELECT COUNT(*) FROM experiences
+        """SELECT COUNT(*) FROM experience_cases
            WHERE platform='musa' AND kernel_backend='musa'
              AND signature_digest=? AND verified=1
              AND outcome IN ('success', 'improved')""",
         (signature.digest,),
     ).fetchone()[0]
+    connection.close()
 
 loaded_matches = re.findall(r"Loaded (\d+) relevant cross-task experiences", log_text)
 experiences_loaded = int(loaded_matches[-1]) if loaded_matches else 0

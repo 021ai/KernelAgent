@@ -6,12 +6,12 @@ from pathlib import Path
 import pytest
 
 from scripts.experience_db import main
-from triton_kernel_agent.experience import (
+from zjlab_agent.experience import (
     ExperienceRecord,
     SQLiteExperienceStore,
     build_operator_signature,
 )
-from triton_kernel_agent.experience.experiment_db import (
+from zjlab_agent.experience.experiment_db import (
     lesson_report,
     record_bundle,
     run_report,
@@ -51,7 +51,7 @@ def test_nonempty_unsupported_database_is_not_modified(tmp_path, version):
 
 def test_ledger_projection_preserves_complete_graph_context_and_duplicate_sources(tmp_path):
     from dataclasses import replace
-    from triton_kernel_agent.experience import OperatorSignature
+    from zjlab_agent.experience import OperatorSignature
     store = SQLiteExperienceStore(tmp_path / "memory.sqlite3")
     signature = OperatorSignature("arbitrary", tokens=("opaque",), digest="digest",
         graph_version="graph-v1", graph_digest="graph-digest",
@@ -78,7 +78,7 @@ def test_ledger_projection_preserves_complete_graph_context_and_duplicate_source
 
 def _bundle():
     bundle = json.loads(EXAMPLE.read_text(encoding="utf-8"))
-    from triton_kernel_agent.measurement_policy import interleaved_pair
+    from zjlab_agent.measurement_policy import interleaved_pair
     for attempt in bundle["attempts"]:
         for point in attempt["measurements"]:
             parent, candidate = interleaved_pair(lambda role: {

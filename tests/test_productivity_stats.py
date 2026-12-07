@@ -15,7 +15,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from scripts.productivity import cmd_productivity  # noqa: E402
-from triton_kernel_agent.experience.experiment_db import (  # noqa: E402
+from zjlab_agent.experience.experiment_db import (  # noqa: E402
     initialize,
     record_bundle,
 )

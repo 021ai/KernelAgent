@@ -12,7 +12,7 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from triton_kernel_agent.orchestration_config import (  # noqa: E402
+from zjlab_agent.orchestration_config import (  # noqa: E402
     OrchestrationConfig,
     freeze_orchestration_config,
     load_orchestration_config,

@@ -6,7 +6,7 @@ Because parent and candidate are byte-identical, the gain centres on 0 and the
 spread *is* the node's timing noise floor.
 
 Measurement method mirrors the real MUSA benchmark script exactly
-(``_BENCHMARK_SCRIPT`` in ``triton_kernel_agent/platform/musa.py``):
+(``_BENCHMARK_SCRIPT`` in ``zjlab_agent/platform/musa.py``):
 one warmup pass, then three timing windows per case, via ``torch.musa.Event``.
 Doing it *in-process* (one torch import, one extension build) keeps the 100
 pairs affordable; the authoritative subprocess path would cost ~17 s per
@@ -29,8 +29,8 @@ _ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(_ROOT))
 sys.path.insert(0, str(_ROOT / "scripts"))
 
-from triton_kernel_agent.case_suite import benchmark_cases  # noqa: E402
-from triton_kernel_agent.measurement_policy import interleaved_pair  # noqa: E402
+from zjlab_agent.case_suite import benchmark_cases  # noqa: E402
+from zjlab_agent.measurement_policy import interleaved_pair  # noqa: E402
 import calibrate_gate_noise as cgn  # noqa: E402
 
 

@@ -1,4 +1,5 @@
 # Copyright (c) Meta Platforms, Inc. and affiliates.
+# Modified for ZJlabAgent. See repository history for changes.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -12,8 +13,24 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import os
+
+from typing import NamedTuple
+
 import torch
 import torch.nn as nn
+
+
+SpatialSize = int | tuple[int, int, int]
+
+
+class PoolingWindow(NamedTuple):
+    """Spatial arguments shared by the benchmark and its PyTorch reference."""
+
+    kernel_size: SpatialSize
+    stride: SpatialSize | None
+    padding: SpatialSize
+    dilation: SpatialSize
 
 
 class Model(nn.Module):
@@ -23,13 +40,13 @@ class Model(nn.Module):
 
     def __init__(
         self,
-        kernel_size: int,
-        stride: int = None,
-        padding: int = 0,
-        dilation: int = 1,
+        kernel_size: SpatialSize,
+        stride: SpatialSize | None = None,
+        padding: SpatialSize = 0,
+        dilation: SpatialSize = 1,
         return_indices: bool = False,
         ceil_mode: bool = False,
-    ):
+    ) -> None:
         """
         Initializes the Max Pooling 3D layer.
 
@@ -41,17 +58,11 @@ class Model(nn.Module):
             return_indices (bool, optional): Whether to return indices of the maximum values. Defaults to False.
             ceil_mode (bool, optional): When True, the output size is ceil(input_size / stride) instead of floor. Defaults to False.
         """
-        super(Model, self).__init__()
-        self.maxpool = nn.MaxPool3d(
-            kernel_size=kernel_size,
-            stride=stride,
-            padding=padding,
-            dilation=dilation,
-            return_indices=return_indices,
-            ceil_mode=ceil_mode,
-        )
+        super().__init__()
+        window = PoolingWindow(kernel_size, stride, padding, dilation)
+        self.maxpool = nn.MaxPool3d(*window, return_indices=return_indices, ceil_mode=ceil_mode)
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
+    def forward(self, x: torch.Tensor) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
         """
         Applies Max Pooling 3D to the input tensor.
 
@@ -59,16 +70,16 @@ class Model(nn.Module):
             x (torch.Tensor): Input tensor of shape (batch_size, channels, dim1, dim2, dim3).
 
         Returns:
-            torch.Tensor: Output tensor with Max Pooling 3D applied.
+            Pooled tensor, plus argmax indices when requested.
         """
         return self.maxpool(x)
 
 
-batch_size = 16
-channels = 32
-dim1 = 128
-dim2 = 128
-dim3 = 128
+batch_size = int(os.getenv("MAXPOOL_BATCH_SIZE", "16"))
+channels = int(os.getenv("MAXPOOL_CHANNELS", "32"))
+dim1 = int(os.getenv("MAXPOOL_DEPTH", "128"))
+dim2 = int(os.getenv("MAXPOOL_HEIGHT", "128"))
+dim3 = int(os.getenv("MAXPOOL_WIDTH", "128"))
 kernel_size = 3
 stride = 2
 padding = 1
@@ -76,9 +87,9 @@ dilation = 3
 
 
 def get_inputs():
-    x = torch.rand(batch_size, channels, dim1, dim2, dim3)
-    return [x]
+    input_shape = (batch_size, channels, dim1, dim2, dim3)
+    return [torch.rand(input_shape)]
 
 
 def get_init_inputs():
-    return [kernel_size, stride, padding, dilation]
+    return list(PoolingWindow(kernel_size, stride, padding, dilation))

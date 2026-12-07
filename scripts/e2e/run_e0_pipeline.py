@@ -257,7 +257,7 @@ def run_e0_1(out_dir: Path) -> Chain:
         return f"{out_md.name} 已生成（含 musa 行）"
 
     def s6(ctx: dict[str, Any]) -> str:
-        from triton_kernel_agent.task_contract import build_task_contract, contract_version_id
+        from zjlab_agent.task_contract import build_task_contract, contract_version_id
 
         src = "def matmul(a, b):\n    return a @ b\n"
         ref = "import torch\n\ndef matmul(a, b):\n    return torch.matmul(a, b)\n"
@@ -270,7 +270,7 @@ def run_e0_1(out_dir: Path) -> Chain:
     def s7(ctx: dict[str, Any]) -> str:
         from dataclasses import asdict
 
-        from triton_kernel_agent.task_contract import platform_consumability_matrix
+        from zjlab_agent.task_contract import platform_consumability_matrix
 
         matrix = platform_consumability_matrix(ctx["contract"], platforms=("cuda", "musa", "xpu"))
         _check(
@@ -282,7 +282,7 @@ def run_e0_1(out_dir: Path) -> Chain:
         return "三平台 digest_equal=True / rendered_ok=True"
 
     def s8(ctx: dict[str, Any]) -> str:
-        from triton_kernel_agent.task_contract import attach_to_environment
+        from zjlab_agent.task_contract import attach_to_environment
 
         block = attach_to_environment(ctx["contract"])
         expected = {
@@ -296,7 +296,7 @@ def run_e0_1(out_dir: Path) -> Chain:
         return f"五键块={sorted(block)}"
 
     def s9(ctx: dict[str, Any]) -> str:
-        from triton_kernel_agent.orchestration_config import (
+        from zjlab_agent.orchestration_config import (
             freeze_orchestration_config,
             load_orchestration_config,
         )
@@ -316,7 +316,7 @@ def run_e0_1(out_dir: Path) -> Chain:
         return f"cfg.sha256()={cfg.sha256()}；yaml 字节一致"
 
     def s10(ctx: dict[str, Any]) -> str:
-        from triton_kernel_agent.platform.mp_context import MP_METHOD_ENV, primitives_for
+        from zjlab_agent.platform.mp_context import MP_METHOD_ENV, primitives_for
 
         prims = primitives_for("musa")
         _check(prims.method == "spawn", f"musa mp method={prims.method!r}, expected 'spawn'")
@@ -374,7 +374,7 @@ def run_e0_2(out_dir: Path) -> Chain:
 
     def s2(ctx: dict[str, Any]) -> str:
         from tests.gate_protocol.test_corpus import _noop_seat
-        from triton_kernel_agent.gate_consistency import run_consistency_matrix
+        from zjlab_agent.gate_consistency import run_consistency_matrix
 
         matrix = run_consistency_matrix(ctx["samples"], platforms, seat=_noop_seat)
         by_key = {(v.sample_id, v.platform): v for v in matrix.verdicts}
@@ -398,14 +398,14 @@ def run_e0_2(out_dir: Path) -> Chain:
         return f"27 判决全部符合预期（N1-N6 守卫点名正确，P1-P3 通过）"
 
     def s3(ctx: dict[str, Any]) -> str:
-        from triton_kernel_agent.gate_consistency import assert_consistent
+        from zjlab_agent.gate_consistency import assert_consistent
 
         discrepancies = assert_consistent(ctx["matrix"])
         _check(not discrepancies, f"cross-platform inconsistencies: {discrepancies}")
         return "零 Discrepancy（三平台一致）"
 
     def s4(ctx: dict[str, Any]) -> str:
-        from triton_kernel_agent.gate_consistency import (
+        from zjlab_agent.gate_consistency import (
             Verdict,
             assert_consistent,
             run_consistency_matrix,
@@ -480,7 +480,7 @@ def run_e0_2(out_dir: Path) -> Chain:
         )
 
     def s7(ctx: dict[str, Any]) -> str:
-        from triton_kernel_agent.gate_protocol import (
+        from zjlab_agent.gate_protocol import (
             build_gate_protocol,
             render_gate_protocol_md,
         )
@@ -527,7 +527,7 @@ def swiglu(x, gate):
 
 
 def _hwkb_entry(**overrides: Any) -> Any:
-    from triton_kernel_agent.experience.hw_kb.entry import HWKBEntry
+    from zjlab_agent.experience.hw_kb.entry import HWKBEntry
 
     payload: dict[str, Any] = {
         "entry_id": "musa_silu_fused",
@@ -549,7 +549,7 @@ def run_e0_3(out_dir: Path) -> Chain:
     db_path = out_dir / "ledger.db"
 
     def s1(ctx: dict[str, Any]) -> str:
-        from triton_kernel_agent.experience.hw_kb.entry import validate_entry
+        from zjlab_agent.experience.hw_kb.entry import validate_entry
 
         entry = _hwkb_entry()
         errors = validate_entry(entry, for_stage="probe")
@@ -564,7 +564,7 @@ def run_e0_3(out_dir: Path) -> Chain:
         return f"五要素齐备；负控报 {len(broken_errors)} 条（含 known_limitations / target_platform）"
 
     def s2(ctx: dict[str, Any]) -> str:
-        from triton_kernel_agent.experience.hw_kb.probe import (
+        from zjlab_agent.experience.hw_kb.probe import (
             ProbeBlocked,
             build_probe_harness,
         )
@@ -585,7 +585,7 @@ def run_e0_3(out_dir: Path) -> Chain:
 
     def s3(ctx: dict[str, Any]) -> str:
         from scripts.e2e.seed_ledger import initialize as _init  # noqa: F401
-        from triton_kernel_agent.experience.hw_kb.probe import run_probe
+        from zjlab_agent.experience.hw_kb.probe import run_probe
 
         probe_db = out_dir / "probe_events.db"
 
@@ -636,7 +636,7 @@ def run_e0_3(out_dir: Path) -> Chain:
         return f"台账已建：runs={runs}；attempts={attempts}（5 类闸门样本 + 双平台对照）"
 
     def s5(ctx: dict[str, Any]) -> str:
-        from triton_kernel_agent.experience.export.certify import certify_samples
+        from zjlab_agent.experience.export.certify import certify_samples
 
         certified, rejected = certify_samples(db_path)
         got_ids = sorted(s.attempt_id for s in certified)
@@ -656,7 +656,7 @@ def run_e0_3(out_dir: Path) -> Chain:
         )
 
     def s6(ctx: dict[str, Any]) -> str:
-        from triton_kernel_agent.experience.export.certify import certify_rate_report
+        from zjlab_agent.experience.export.certify import certify_rate_report
 
         report = certify_rate_report(ctx["certified"], ctx["rejected"])
         total = report["total_attempts"]
@@ -676,7 +676,7 @@ def run_e0_3(out_dir: Path) -> Chain:
         )
 
     def s7(ctx: dict[str, Any]) -> str:
-        from triton_kernel_agent.experience.export.audit import (
+        from zjlab_agent.experience.export.audit import (
             KEY_FAMILY_ONLY,
             KEY_SIGNATURE_DIGEST,
             HeldoutSpec,
@@ -724,7 +724,7 @@ def run_e0_3(out_dir: Path) -> Chain:
         )
 
     def s8(ctx: dict[str, Any]) -> str:
-        from triton_kernel_agent.experience.export.audit import purity
+        from zjlab_agent.experience.export.audit import purity
 
         clean = [s for s in ctx["certified"] if s.attempt_id != "leak_src"]
         exported = len(ctx["certified"])
@@ -738,7 +738,7 @@ def run_e0_3(out_dir: Path) -> Chain:
         return f"剔除泄漏样本后纯度={excluded:.4f}（5/6）；零导出保护=0.0"
 
     def s9(ctx: dict[str, Any]) -> str:
-        from triton_kernel_agent.experience.dedup_layering.keys import (
+        from zjlab_agent.experience.dedup_layering.keys import (
             LEVEL_DISTINCT,
             LEVEL_EXACT,
             LEVEL_NEAR_TEXT,
@@ -788,7 +788,7 @@ def run_e0_3(out_dir: Path) -> Chain:
         )
 
     def s10(ctx: dict[str, Any]) -> str:
-        from triton_kernel_agent.experience.dedup_layering.self_reuse import is_self_reuse
+        from zjlab_agent.experience.dedup_layering.self_reuse import is_self_reuse
 
         source = {"family": "matmul", "operator_signature_digest": "sig-matmul-musa-001"}
         same = {"family": "matmul", "operator_signature_digest": "sig-matmul-musa-001"}
@@ -820,10 +820,10 @@ def run_e0_3(out_dir: Path) -> Chain:
     def s11(ctx: dict[str, Any]) -> str:
         import sqlite3
 
-        from triton_kernel_agent.experience.dedup_layering.birth_cell import (
+        from zjlab_agent.experience.dedup_layering.birth_cell import (
             birth_cell_for_attempt,
         )
-        from triton_kernel_agent.experience.dedup_layering.transfer_metrics import (
+        from zjlab_agent.experience.dedup_layering.transfer_metrics import (
             compute_transfer_metrics,
         )
 
@@ -871,7 +871,7 @@ def run_e0_3(out_dir: Path) -> Chain:
         )
 
     def s12(ctx: dict[str, Any]) -> str:
-        from triton_kernel_agent.experience.dedup_layering.layers import (
+        from zjlab_agent.experience.dedup_layering.layers import (
             TIER_ARCHIVE,
             TIER_CERTIFIED,
             TIER_EXPORTED,
@@ -927,8 +927,8 @@ def run_e0_4(out_dir: Path) -> Chain:
 
     def s1(ctx: dict[str, Any]) -> str:
         from scripts.e2e.seed_ledger import build_seed_ledger
-        from triton_kernel_agent.experience.export.certify import certify_samples
-        from triton_kernel_agent.experience.format.sft import render_sft_translation
+        from zjlab_agent.experience.export.certify import certify_samples
+        from zjlab_agent.experience.format.sft import render_sft_translation
 
         db_path = out_dir / "ledger.db"
         build_seed_ledger(db_path)
@@ -953,7 +953,7 @@ def run_e0_4(out_dir: Path) -> Chain:
     def s2(ctx: dict[str, Any]) -> str:
         from dataclasses import replace
 
-        from triton_kernel_agent.experience.format.sft import render_sft_improvement
+        from zjlab_agent.experience.format.sft import render_sft_improvement
 
         sample = ctx["sample"]
         contract = ctx["contract"]
@@ -985,7 +985,7 @@ def run_e0_4(out_dir: Path) -> Chain:
         return "严格臂放行 speedup=1.25、拦下 speedup=1.0；宽松臂放行（双滤网开关生效）"
 
     def s3(ctx: dict[str, Any]) -> str:
-        from triton_kernel_agent.experience.format.rl import DEFAULT_GROUP_SIZE, render_rl_prompt
+        from zjlab_agent.experience.format.rl import DEFAULT_GROUP_SIZE, render_rl_prompt
 
         record = render_rl_prompt(
             ctx["sample"], ctx["contract"], "# parent matmul", group_size=DEFAULT_GROUP_SIZE
@@ -1009,7 +1009,7 @@ def run_e0_4(out_dir: Path) -> Chain:
         return f"RL 记录 n=8；reward_spec 只带端点/metric（无缓存结果）；digest 已绑定"
 
     def s4(ctx: dict[str, Any]) -> str:
-        from triton_kernel_agent.experience.format.validate import validate_output_files
+        from zjlab_agent.experience.format.validate import validate_output_files
 
         sft_path = out_dir / "sft_samples.jsonl"
         rl_path = out_dir / "rl_prompts.jsonl"
@@ -1027,7 +1027,7 @@ def run_e0_4(out_dir: Path) -> Chain:
     def s5(ctx: dict[str, Any]) -> str:
         import json
 
-        from triton_kernel_agent.experience.format.validate import validate_output_files
+        from zjlab_agent.experience.format.validate import validate_output_files
 
         bad_sft = out_dir / "sft_broken.jsonl"
         bad_rl = out_dir / "rl_broken.jsonl"
@@ -1049,8 +1049,8 @@ def run_e0_4(out_dir: Path) -> Chain:
         return f"负控报 {len(errors)} 条（解析错误/kind 非法/rl 缺键/文件缺失均能命中）"
 
     def s6(ctx: dict[str, Any]) -> str:
-        from triton_kernel_agent.experience.export.audit import HeldoutSpec, check_leakage
-        from triton_kernel_agent.experience.format.stats_page import render_stats_page
+        from zjlab_agent.experience.export.audit import HeldoutSpec, check_leakage
+        from zjlab_agent.experience.format.stats_page import render_stats_page
 
         heldout = HeldoutSpec(digests=("sig-holdout-musa-999",), families=())
         leaks = check_leakage(ctx["certified"], heldout)
@@ -1608,7 +1608,7 @@ def run_e0_6(out_dir: Path) -> Chain:
         )
 
     def ctx_get_digest() -> str:
-        from triton_kernel_agent.task_contract import build_task_contract
+        from zjlab_agent.task_contract import build_task_contract
 
         return build_task_contract(
             "def matmul(a, b):\n    return a @ b\n",

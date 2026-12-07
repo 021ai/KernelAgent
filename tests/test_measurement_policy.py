@@ -4,10 +4,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from triton_kernel_agent.measurement_policy import compare, interleaved_pair, RULE
-from triton_kernel_agent.experience import ExperienceRecord, OperatorSignature, SQLiteExperienceStore
-from triton_kernel_agent.experience.experiment_db import run_report, lesson_report
-from triton_kernel_agent.opt_worker_component.orchestrator.optimization_orchestrator import OptimizationOrchestrator
+from zjlab_agent.measurement_policy import compare, interleaved_pair, RULE
+from zjlab_agent.experience import ExperienceRecord, OperatorSignature, SQLiteExperienceStore
+from zjlab_agent.experience.experiment_db import run_report, lesson_report
+from zjlab_agent.optimization.components.orchestrator.optimization_orchestrator import OptimizationOrchestrator
 
 
 def samples(blocks):
@@ -34,7 +34,7 @@ def test_missing_legacy_and_invalid_samples_are_inconclusive():
 
 
 def test_duplicate_measurement_cannot_hide_a_missing_case():
-    from triton_kernel_agent.case_suite import measurement_is_covered
+    from zjlab_agent.case_suite import measurement_is_covered
     checked = [{'case_key': key, 'status': 'passed', 'contract': {}} for key in ('a', 'b')]
     measured = [{'case_key': 'a', 'inputs': {}}] * 2
     assert not measurement_is_covered(measured, checked)
@@ -103,6 +103,23 @@ def test_noise_rejection_keeps_incumbent_even_if_median_is_faster():
     assert result[:3] == ('parent', 'parent', 1)
 
 
+def test_candidate_selection_keeps_runtime_and_utilization_from_their_own_kernel():
+    from zjlab_agent.optimization.components.orchestrator.candidate_selection import (
+        CandidateSelection,
+        KernelMeasurement,
+    )
+
+    start = CandidateSelection.start("seed", 10.0, 30.0)
+    options = {"round_num": 1, "logger": logging.getLogger(__name__), "divergence_threshold": 50}
+    fast = KernelMeasurement("fast", 8.0, 45.0)
+    selected = start.consider(fast, **options, allow_runtime_improvement=True)
+    efficient = KernelMeasurement("efficient", 10.5, 82.0)
+    final = selected.consider(efficient, **options, allow_runtime_improvement=False)
+    assert final.current == "fast"
+    assert final.runtime is fast
+    assert final.utilization is efficient
+
+
 def test_forged_comparison_status_cannot_override_observed_samples(tmp_path):
     before, after = interleaved_pair(lambda role: {'samples_ms': [1 if role == 'parent' else 2] * 3}, 'parent', 'candidate')
     forged = {**after['comparison'], 'status': 'faster', 'adopt': True}
@@ -120,7 +137,7 @@ def test_forged_comparison_status_cannot_override_observed_samples(tmp_path):
 
 def test_musa_pair_holds_one_lock_and_restores_it_on_error(tmp_path):
     from pathlib import Path
-    from triton_kernel_agent.platform.musa import MusaBenchmarker
+    from zjlab_agent.platform.musa import MusaBenchmarker
     class Lock:
         held = False
         acquisitions = 0
@@ -167,5 +184,5 @@ def test_legacy_median_evidence_does_not_promote_noise_aware_principle(tmp_path)
     ([float('inf'), 1., 1.], 3, False), ([], None, False),
 ])
 def test_shared_sample_check_preserves_stage_specific_window_counts(values, count, expected):
-    from triton_kernel_agent.case_suite import valid_samples
+    from zjlab_agent.case_suite import valid_samples
     assert valid_samples(values, count) is expected

@@ -21,8 +21,8 @@ import os
 import sys
 import time
 from dotenv import load_dotenv
-from triton_kernel_agent import TritonKernelAgent
-from triton_kernel_agent.platform_config import get_platform
+from zjlab_agent import KernelGenerationAgent
+from zjlab_agent.platform_config import get_platform
 from utils.providers.openai_base import OPENAI_REASONING_EFFORTS
 
 
@@ -52,7 +52,7 @@ def main():
         "Reasoning effort: "
         f"{os.getenv('OPENAI_REASONING_EFFORT', 'provider default')}"
     )
-    agent = TritonKernelAgent(
+    agent = KernelGenerationAgent(
         kernel_backend=args.kernel_backend,
         target_platform=get_platform(args.target_platform),
         test_timeout_s=180 if args.kernel_backend == "musa" else 30,

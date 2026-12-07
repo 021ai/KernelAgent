@@ -1,4 +1,5 @@
 # Copyright (c) Meta Platforms, Inc. and affiliates.
+# Modified for ZJlabAgent. See repository history for changes.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -64,7 +65,8 @@ def _matvec_kernel(
     # Help compiler with alignment information
     offs_m = tl.max_contiguous(tl.multiple_of(offs_m, BLOCK_M), BLOCK_M)
 
-    # Initialize FP32 accumulator for BLOCK_M rows
+    row_base = a_ptr + offs_m[:, None] * stride_am
+    destination = c_ptr + offs_m * stride_cm
     acc = tl.zeros((BLOCK_M,), dtype=tl.float32)
 
     # Iterate over K dimension in chunks of BLOCK_K
@@ -75,106 +77,51 @@ def _matvec_kernel(
         # Also assist compiler with alignment info for K offsets
         offs_k = tl.max_contiguous(tl.multiple_of(offs_k, BLOCK_K), BLOCK_K)
 
-        # Compute pointers:
-        # A tile is [BLOCK_M, BLOCK_K] region starting at (offs_m, offs_k)
-        a_ptrs = a_ptr + (offs_m[:, None] * stride_am + offs_k[None, :] * stride_ak)
-        # B tile is a vector [BLOCK_K] at column 0 (since B is [K, 1])
-        b_ptrs = b_ptr + (offs_k * stride_bk + 0 * stride_bn)
-
-        # Load with masking to guard boundaries. Inputs are BF16; cast to FP32 for accumulation
-        a = tl.load(a_ptrs, mask=(m_mask[:, None] & k_mask[None, :]), other=0).to(
-            tl.float32
-        )
-        b = tl.load(b_ptrs, mask=k_mask, other=0).to(tl.float32)
+        left_offsets = row_base + offs_k[None, :] * stride_ak
+        right_offsets = b_ptr + offs_k * stride_bk
+        valid = m_mask[:, None] & k_mask[None, :]
+        a = tl.load(left_offsets, mask=valid, other=0).to(tl.float32)
+        b = tl.load(right_offsets, mask=k_mask, other=0).to(tl.float32)
 
         # Fused multiply-accumulate for rows in this tile:
         # sum over K tile dimension for each row
         acc += tl.sum(a * b[None, :], axis=1)
 
-    # Convert accumulator to BF16 and store to C[:, 0]
-    out = acc.to(tl.bfloat16)
-    c_ptrs = c_ptr + (offs_m * stride_cm + 0 * stride_cn)
-    tl.store(c_ptrs, out, mask=m_mask)
+    tl.store(destination, acc.to(tl.bfloat16), mask=m_mask)
+
+
+def _column_view(vector: torch.Tensor, reduction_size: int) -> torch.Tensor:
+    shape = tuple(vector.shape)
+    if vector.ndim == 1:
+        if shape != (reduction_size,):
+            raise ValueError(
+                f"When B is 1D, expected shape [K]={reduction_size}, but got {shape}"
+            )
+        return vector.view(reduction_size, 1)
+    if vector.ndim == 2:
+        if shape != (reduction_size, 1):
+            raise ValueError(f"B must be [K, 1], got {shape} (K must match A.shape[1])")
+        return vector
+    raise ValueError("B must be 1D [K] or 2D [K, 1].")
 
 
 def kernel_function(A: torch.Tensor, B: torch.Tensor) -> torch.Tensor:
-    """
-    Compute C = A @ B using a single Triton kernel.
-
-    What is fused:
-    - Entire matrix-vector multiplication is done in one pass inside the kernel.
-    - No additional ops (e.g., bias/activation) are required by the test, so none are fused.
-
-    Runtime constraints honored:
-    - Wrapper only validates arguments, allocates output, and launches the Triton kernel.
-    - All math is inside the Triton kernel; no torch.nn or torch.nn.functional usage.
-
-    Args:
-        A: [M, K] BF16 CUDA tensor
-        B: [K, 1] BF16 CUDA tensor (also accepts shape [K], it will be viewed as [K, 1])
-
-    Returns:
-        C: [M, 1] BF16 CUDA tensor
-    """
-    # Validate device and dtype
-    if not A.is_cuda or not B.is_cuda:
+    """Launch the BF16 CUDA matrix-vector kernel with a column or flat vector."""
+    if not (A.is_cuda and B.is_cuda):
         raise ValueError("A and B must be CUDA tensors.")
     if A.dtype != torch.bfloat16 or B.dtype != torch.bfloat16:
         raise ValueError("A and B must be torch.bfloat16 tensors.")
-
     if A.ndim != 2:
         raise ValueError("A must be 2D [M, K].")
-    M, K = A.shape
 
-    # Accept B as [K] or [K, 1]
-    if B.ndim == 1:
-        if B.shape[0] != K:
-            raise ValueError(
-                f"When B is 1D, expected shape [K]={K}, but got {tuple(B.shape)}"
-            )
-        Bv = B.view(K, 1)
-    elif B.ndim == 2:
-        if B.shape[0] != K or B.shape[1] != 1:
-            raise ValueError(
-                f"B must be [K, 1], got {tuple(B.shape)} (K must match A.shape[1])"
-            )
-        Bv = B
-    else:
-        raise ValueError("B must be 1D [K] or 2D [K, 1].")
-
-    # Allocate output C [M, 1]
-    C = torch.empty((M, 1), device=A.device, dtype=A.dtype)
-
-    # Extract strides (in elements, not bytes)
-    stride_am, stride_ak = A.stride()
-    stride_bk, stride_bn = Bv.stride()
-    stride_cm, stride_cn = C.stride()
-
-    # Kernel launch configuration
-    # Choose modest tile sizes to balance register usage and loop count over K.
-    # For the huge K in the test, BLOCK_K=256 works well without excessive register pressure.
-    BLOCK_M = 128
-    BLOCK_K = 256
-
-    def grid(meta):
-        return (triton.cdiv(M, meta["BLOCK_M"]),)
-
+    rows, width = A.shape
+    column = _column_view(B, width)
+    output = torch.empty((rows, 1), device=A.device, dtype=A.dtype)
+    row_tile, reduction_tile = 128, 256
+    grid = (triton.cdiv(rows, row_tile),)
     _matvec_kernel[grid](
-        A,
-        Bv,
-        C,
-        M,
-        K,
-        stride_am,
-        stride_ak,
-        stride_bk,
-        stride_bn,
-        stride_cm,
-        stride_cn,
-        BLOCK_M=BLOCK_M,
-        BLOCK_K=BLOCK_K,
-        num_warps=4,
-        num_stages=2,
+        A, column, output, rows, width,
+        *A.stride(), *column.stride(), *output.stride(),
+        BLOCK_M=row_tile, BLOCK_K=reduction_tile, num_warps=4, num_stages=2,
     )
-
-    return C
+    return output

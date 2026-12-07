@@ -1,5 +1,5 @@
 import pytest
-from triton_kernel_agent.kernel_call_binding import (
+from zjlab_agent.kernel_call_binding import (
     KernelCallBindingError,
     bind_kernel_call,
     collect_model_values,
@@ -241,7 +241,7 @@ def get_init_inputs():
 
 
 def test_static_gate_rejects_ambiguous_alias_signature():
-    from triton_kernel_agent.kernel_call_binding import kernel_signature_bindability
+    from zjlab_agent.kernel_call_binding import kernel_signature_bindability
 
     kernel = "def kernel_function(x, weight, bias, gamma, beta):\n    return x\n"
     reason = kernel_signature_bindability(kernel, PROBLEM_TWO_MODULES)
@@ -251,7 +251,7 @@ def test_static_gate_rejects_ambiguous_alias_signature():
 
 
 def test_static_gate_accepts_qualified_signature():
-    from triton_kernel_agent.kernel_call_binding import kernel_signature_bindability
+    from zjlab_agent.kernel_call_binding import kernel_signature_bindability
 
     kernel = (
         "def kernel_function(x, gemm_weight, gemm_bias, "
@@ -261,7 +261,7 @@ def test_static_gate_accepts_qualified_signature():
 
 
 def test_runtime_probe_confirms_ambiguous_alias_rejection():
-    from triton_kernel_agent.kernel_call_binding import runtime_bindability_probe
+    from zjlab_agent.kernel_call_binding import runtime_bindability_probe
 
     kernel = "def kernel_function(x, weight, bias, gamma, beta):\n    return x\n"
     reason = runtime_bindability_probe(kernel, PROBLEM_TWO_MODULES, static_reason="x")
@@ -272,7 +272,7 @@ def test_runtime_probe_confirms_ambiguous_alias_rejection():
 
 def test_runtime_probe_overrules_static_false_negative():
     """Static names miss implicit BatchNorm buffers; the probe accepts the seed."""
-    from triton_kernel_agent.kernel_call_binding import (
+    from zjlab_agent.kernel_call_binding import (
         kernel_signature_bindability,
         runtime_bindability_probe,
     )
@@ -407,7 +407,7 @@ def get_init_inputs():
 
 def test_probe_accepts_p72_repair3_signature():
     """End-to-end arbitration: the historically fatal signature now passes the probe."""
-    from triton_kernel_agent.kernel_call_binding import (
+    from zjlab_agent.kernel_call_binding import (
         kernel_signature_bindability,
         runtime_bindability_probe,
     )
@@ -424,7 +424,7 @@ def test_probe_accepts_p72_repair3_signature():
 
 def test_probe_message_offers_signature_ready_names():
     """Part B: the rejection text must contain copy-pasteable parameter names."""
-    from triton_kernel_agent.kernel_call_binding import runtime_bindability_probe
+    from zjlab_agent.kernel_call_binding import runtime_bindability_probe
 
     kernel = (
         "def kernel_function(x, bn_weight, bn_bias, bn_running_mean):\n"
@@ -442,7 +442,7 @@ def test_guidelines_no_longer_teach_abbreviated_prefixes():
 
     path = (
         Path(__file__).resolve().parents[1]
-        / "triton_kernel_agent" / "templates" / "musa_guidelines.j2"
+        / "zjlab_agent" / "templates" / "musa_guidelines.j2"
     )
     text = path.read_text(encoding="utf-8")
     # The old advice recommended abbreviated prefixes; only the explicit

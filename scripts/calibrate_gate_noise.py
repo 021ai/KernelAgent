@@ -14,12 +14,13 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 from pathlib import Path
 from statistics import median
 from typing import Any, Callable, Iterable
 
-from triton_kernel_agent import measurement_policy as _mp
+from zjlab_agent import measurement_policy as _mp
+from zjlab_agent.artifacts.files import DataclassSnapshot
 
 SCHEMA_VERSION = "gate_calibration_v1"
 
@@ -32,7 +33,7 @@ class CalibrationError(ValueError):
 
 
 @dataclass(frozen=True)
-class CalibrationRecord:
+class CalibrationRecord(DataclassSnapshot):
     schema_version: str
     platform: str
     node: str
@@ -44,9 +45,6 @@ class CalibrationRecord:
     n_pairs: int
     upgrade_flag: bool
     created_at: str
-
-    def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
 
     def sha256(self) -> str:
         payload = json.dumps(self.to_dict(), sort_keys=True, separators=(",", ":"))

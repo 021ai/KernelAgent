@@ -3,12 +3,12 @@ from types import SimpleNamespace
 
 import pytest
 
-from triton_kernel_agent.kernel_backend import (
+from zjlab_agent.backend_registry import (
     KernelBundle,
     extract_kernel_bundle,
     get_kernel_backend,
 )
-from triton_kernel_agent.worker import VerificationWorker
+from zjlab_agent.verification.candidate_validation import VerificationWorker
 
 
 def test_extract_complete_musa_bundle():

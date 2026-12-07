@@ -3,9 +3,9 @@ import json
 
 import pytest
 
-from triton_kernel_agent.experience import ExperienceRecord, SQLiteExperienceStore
-from triton_kernel_agent.experience.models import OperatorSignature
-from triton_kernel_agent.experience.store import format_experience_context
+from zjlab_agent.experience import ExperienceRecord, SQLiteExperienceStore
+from zjlab_agent.experience.models import OperatorSignature
+from zjlab_agent.experience.store import format_experience_context
 
 
 def signature(family, *, request='old'):

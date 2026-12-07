@@ -13,89 +13,45 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Utility functions for ZJlabAgent."""
+"""Discover and apply the optional proxy used by provider clients."""
 
-import os
-import subprocess
 import logging
+import os
+import shutil
+import subprocess
+
+
+_PROXY_KEYS = ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy")
 
 
 def _get_meta_proxy_config() -> dict[str, str] | None:
-    """
-    Get Meta's proxy configuration if available.
-
-    This function checks if the Meta environment proxy tools are available
-    and returns the proxy configuration for HTTP/HTTPS requests.
-
-    Returns:
-        Dictionary with proxy settings (http_proxy, https_proxy) or None if not available
-    """
+    executable = shutil.which("with-proxy")
+    if executable is None:
+        return None
     try:
-        # Check if with-proxy command exists (Meta environment)
-        result = subprocess.run(
-            ["which", "with-proxy"], capture_output=True, text=True, timeout=5
-        )
-        if result.returncode != 0:
-            return None
-
-        # Get proxy environment variables from with-proxy
-        result = subprocess.run(
-            ["with-proxy", "env"], capture_output=True, text=True, timeout=10
-        )
-        if result.returncode != 0:
-            return None
-
-        # Parse proxy settings
-        proxy_config = {}
-        for line in result.stdout.split("\n"):
-            if "=" in line:
-                key, value = line.split("=", 1)
-                if key.lower() in ["http_proxy", "https_proxy"]:
-                    proxy_config[key.lower()] = value
-
-        return proxy_config if proxy_config else None
-
-    except Exception:
+        response = subprocess.run([executable, "env"], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError, UnicodeError):
+        return None
+    if response.returncode:
         return None
 
+    values = {}
+    for line in response.stdout.splitlines():
+        key, separator, value = line.partition("=")
+        if separator and key.lower() in ("http_proxy", "https_proxy"):
+            values[key.lower()] = value
+    return values or None
 
-def configure_proxy_environment() -> dict[str, str] | None:
-    """
-    Configure proxy environment variables for Meta environment.
-    This is the centralized proxy configuration logic used by all providers.
 
-    Returns:
-        Dictionary of original environment variable values for restoration,
-        or None if no proxy configuration is needed.
-    """
-    proxy_config = _get_meta_proxy_config()
-    if not proxy_config:
+def configure_proxy_environment() -> dict[str, str | None] | None:
+    """Apply a discovered proxy and return the previous environment values."""
+    settings = _get_meta_proxy_config()
+    if not settings:
         return None
 
-    # Configure client with proxy via environment variables
-    logging.getLogger().info(
-        f"Using Meta proxy: {proxy_config.get('https_proxy', proxy_config.get('http_proxy'))}"
-    )
-
-    # Store original proxy settings
-    original_proxy_env = {}
-    for key in [
-        "HTTP_PROXY",
-        "HTTPS_PROXY",
-        "http_proxy",
-        "https_proxy",
-    ]:
-        original_proxy_env[key] = os.environ.get(key)
-
-    # Set proxy environment variables
-    for key in [
-        "HTTP_PROXY",
-        "HTTPS_PROXY",
-        "http_proxy",
-        "https_proxy",
-    ]:
-        proxy_url = proxy_config.get("https_proxy") or proxy_config.get("http_proxy")
-        if proxy_url:
-            os.environ[key] = proxy_url
-
-    return original_proxy_env
+    previous = {name: os.environ.get(name) for name in _PROXY_KEYS}
+    proxy = settings.get("https_proxy") or settings.get("http_proxy")
+    if proxy:
+        os.environ.update(dict.fromkeys(_PROXY_KEYS, proxy))
+        logging.getLogger(__name__).info("Using environment-discovered model proxy")
+    return previous

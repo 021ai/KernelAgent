@@ -7,8 +7,8 @@ from unittest.mock import Mock
 
 import pytest
 
-from triton_kernel_agent.kernel_backend import extract_kernel_bundle, get_kernel_backend
-from triton_kernel_agent.worker import (
+from zjlab_agent.backend_registry import extract_kernel_bundle, get_kernel_backend
+from zjlab_agent.verification.candidate_validation import (
     LLMCallResult,
     MAX_CONTINUATIONS,
     TRUNCATION_MARGIN_TOKENS,
@@ -232,9 +232,9 @@ def test_continuation_exhausted_then_raises(tmp_path):
     assert (w.log_dir / "refinement_rejected_0_0.txt").read_text()
 
 
-def test_form_b_skips_continuation_when_no_signal(tmp_path):
-    # No truncation signal (finish_reason 'stop', completion < threshold) means
-    # no continuation, and under fix P1 (A) also no same-round repair: raise.
+def test_form_b_skips_continuation_when_no_signal(tmp_path, monkeypatch):
+    # Keep the mocked 9,000 tokens below the continuation threshold.
+    monkeypatch.setenv("KERNELAGENT_OUTPUT_CAP", "16384")
     w = worker(tmp_path)
     w._call_llm_detailed = Mock(side_effect=[
         LLMCallResult("from setuptools import setup\n" + "x = 0\n" * 400, 9000, "stop"),

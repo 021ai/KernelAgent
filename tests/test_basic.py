@@ -13,16 +13,25 @@
 # limitations under the License.
 
 
-def test_imports():
-    """Test that main modules can be imported."""
-    import triton_kernel_agent
-    from triton_kernel_agent.agent import TritonKernelAgent
-    from triton_kernel_agent.manager import WorkerManager
-    from triton_kernel_agent.worker import VerificationWorker
-    from triton_kernel_agent.prompt_manager import PromptManager
+from importlib import import_module
 
-    assert triton_kernel_agent is not None
-    assert TritonKernelAgent is not None
-    assert WorkerManager is not None
-    assert VerificationWorker is not None
-    assert PromptManager is not None
+import pytest
+
+
+@pytest.mark.parametrize(
+    ("export", "source_module"),
+    [
+        ("KernelGenerationAgent", "generation.kernel_generation"),
+        ("WorkerManager", "verification.parallel_verification"),
+        ("VerificationWorker", "verification.candidate_validation"),
+        ("PromptManager", "prompt_manager"),
+        ("KernelBackendConfig", "backend_registry"),
+        ("KernelBundle", "artifacts.bundles"),
+        ("get_kernel_backend", "backend_registry"),
+    ],
+)
+def test_imports(export, source_module):
+    package = import_module("zjlab_agent")
+    implementation = import_module(f"zjlab_agent.{source_module}")
+    assert export in package.__all__
+    assert getattr(package, export) is getattr(implementation, export)

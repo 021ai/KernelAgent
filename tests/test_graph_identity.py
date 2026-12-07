@@ -1,6 +1,6 @@
 """General graph identity checks; no operator-name matching table is involved."""
 
-from triton_kernel_agent.experience import (
+from zjlab_agent.experience import (
     ExperienceRecord, SQLiteExperienceStore, build_operator_signature,
     reference_source_from_test,
 )
@@ -9,9 +9,9 @@ from dataclasses import replace
 import pytest
 import copy
 import math
-from triton_kernel_agent.experience.graph_identity import canonical_nodes, graph_digest, same_graph
+from zjlab_agent.experience.graph_identity import canonical_nodes, graph_digest, same_graph
 
-from triton_kernel_agent.agent import TritonKernelAgent
+from zjlab_agent.generation.kernel_generation import KernelGenerationAgent
 
 
 def _scalar_graph(value, dtype='torch.float32', operator='aten::rsub.Scalar'):
@@ -98,7 +98,7 @@ def test_generation_seed_matches_derived_historical_scalar_identity_without_muta
     store = SQLiteExperienceStore(tmp_path/'memory.sqlite3')
     old = _scalar_graph(1.0)
     new = _scalar_graph(1)
-    from triton_kernel_agent.experience import OperatorSignature
+    from zjlab_agent.experience import OperatorSignature
     def signature(graph, family):
         return OperatorSignature(family, graph_version='torch_export_aten_v1',
             interface={'inputs': [{'dtype': 'torch.float32', 'shape': [8], 'stride': [1]}]},
@@ -309,7 +309,7 @@ def test_generation_experience_uses_verified_test_reference(tmp_path):
     )
     recorded = []
     seen_directions = []
-    agent = TritonKernelAgent.__new__(TritonKernelAgent)
+    agent = KernelGenerationAgent.__new__(KernelGenerationAgent)
     agent.logger = SimpleNamespace(info=lambda *_args: None,
                                    warning=lambda *_args: None)
     agent.log_dir = tmp_path

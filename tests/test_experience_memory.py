@@ -3,7 +3,7 @@ import math
 import sqlite3
 import pytest
 
-from triton_kernel_agent.experience import (
+from zjlab_agent.experience import (
     ExperienceRecord,
     SQLiteExperienceStore,
     build_operator_signature,

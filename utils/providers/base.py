@@ -16,9 +16,14 @@
 """Base provider interface for LLM providers."""
 
 from abc import ABC, abstractmethod
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, ClassVar, NoReturn
 import os
+
+
+DEFAULT_COMPLETION_TOKENS = 8192
+ChatMessages = list[dict[str, str]]
 
 
 @dataclass
@@ -65,21 +70,54 @@ def resolve_output_cap(
     return default
 
 
+def _environment_key(env_var: str) -> str | None:
+    value = os.getenv(env_var)
+    return None if value in (None, "", "your-api-key-here") else value
+
+
+def sample_independently(
+    request: Callable[..., LLMResponse],
+    model: str,
+    messages: ChatMessages,
+    count: int,
+    options: Mapping[str, Any] | Callable[[int], Mapping[str, Any]],
+) -> list[LLMResponse]:
+    """Issue independent requests with fixed or per-sample options."""
+    indices = range(count)
+    if callable(options):
+        variants = map(options, indices)
+    else:
+        variants = (options for _ in indices)
+    return [request(model, messages, **settings) for settings in variants]
+
+
+def _unimplemented_provider(provider: object, operation: str) -> NoReturn:
+    raise NotImplementedError(f"{type(provider).__name__} must implement {operation}()")
+
+
 class BaseProvider(ABC):
     """Base class for all LLM providers."""
 
-    def __init__(self):
-        self.client = None
-        self._initialize_client()
+    client_environment: ClassVar[tuple[str, ...]] = ()
+    native_completions: ClassVar[bool] = False
+    default_completion_tokens: ClassVar[int] = DEFAULT_COMPLETION_TOKENS
+
+    _get_api_key = staticmethod(_environment_key)
+
+    def __init__(self) -> None:
+        self.client: Any = None
+        connection = self._initialize_client()
+        if connection is not None:
+            self.client = connection
 
     @abstractmethod
-    def _initialize_client(self) -> None:
-        """Initialize the provider's client."""
-        pass
+    def _initialize_client(self) -> Any:
+        """Return a client, or initialize gateway state and return None."""
+        _unimplemented_provider(self, "_initialize_client")
 
     @abstractmethod
     def get_response(
-        self, model_name: str, messages: list[dict[str, str]], **kwargs
+        self, model_name: str, messages: ChatMessages, **kwargs
     ) -> LLMResponse:
         """
         Get response from the LLM provider.
@@ -92,11 +130,10 @@ class BaseProvider(ABC):
         Returns:
             LLMResponse with standardized format
         """
-        pass
+        _unimplemented_provider(self, "get_response")
 
-    @abstractmethod
     def get_multiple_responses(
-        self, model_name: str, messages: list[dict[str, str]], n: int = 1, **kwargs
+        self, model_name: str, messages: ChatMessages, n: int = 1, **kwargs
     ) -> list[LLMResponse]:
         """
         Get multiple responses from the LLM provider.
@@ -110,30 +147,40 @@ class BaseProvider(ABC):
         Returns:
             List of LLMResponse objects
         """
-        pass
+        return sample_independently(self.get_response, model_name, messages, n, kwargs)
 
-    @abstractmethod
     def is_available(self) -> bool:
-        """Check if this provider is available (API key set, client initialized)."""
-        pass
+        """Report whether the default client lifecycle produced a usable client."""
+        return self.client is not None
 
     @property
     @abstractmethod
     def name(self) -> str:
-        """Provider name."""
-        pass
+        """Stable identifier used in response records."""
+        raise NotImplementedError("A provider must declare its response identifier")
 
     def supports_multiple_completions(self) -> bool:
         """Whether this provider supports native multiple completions (n > 1)."""
-        return False
+        return self.native_completions
 
     def get_max_tokens_limit(self, model_name: str) -> int:
         """Get the maximum tokens limit for a model."""
-        return 8192  # Default limit
+        return getattr(self, "default_completion_tokens", DEFAULT_COMPLETION_TOKENS)
 
-    def _get_api_key(self, env_var: str) -> str | None:
-        """Helper to get API key from environment."""
-        api_key = os.getenv(env_var)
-        if api_key and api_key != "your-api-key-here":
-            return api_key
-        return None
+
+
+@dataclass(frozen=True)
+class ProviderProfile:
+    name: str
+    label: str
+    api_key_variable: str = ""
+
+
+class ProfiledProvider:
+    """Give built-in providers a single name and credential description."""
+
+    profile: ClassVar[ProviderProfile]
+
+    @property
+    def name(self) -> str:
+        return self.profile.name

@@ -11,7 +11,7 @@ Run with ``python -m scripts.run_platform_smoke --help`` from the repo root.
 Design notes (阶段1_功能模块0 §3.2):
 - Smoke content is deliberately minimal: one fixed problem per platform
   (``governance/smoke_problems/<platform>.py``), generation via
-  ``TritonKernelAgent.generate_kernel``, gate = ``success and verified``,
+  ``KernelGenerationAgent.generate_kernel``, gate = ``success and verified``,
   then a single ``benchmark_pair`` when the platform has a real machine.
 - The generation step is injectable: ``run_smoke_suite`` accepts a
   ``generator`` callable so CPU CI can stub the LLM call (fake provider
@@ -32,11 +32,12 @@ import math
 import os
 import time
 import traceback
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Protocol
 
-from triton_kernel_agent.platform_config import get_platform
+from zjlab_agent.platform_config import get_platform
+from zjlab_agent.artifacts.files import DataclassSnapshot
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_SMOKE_PROBLEMS_DIR = REPO_ROOT / "governance" / "smoke_problems"
@@ -74,7 +75,7 @@ class Generator(Protocol):
 
 
 @dataclass
-class SmokeReport:
+class SmokeReport(DataclassSnapshot):
     """One platform's smoke outcome (serialized to smoke_report.json)."""
 
     platform: str
@@ -85,9 +86,6 @@ class SmokeReport:
     log_dir: str = ""
     duration_s: float = 0.0
     error: str = ""
-
-    def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
 
     @classmethod
     def from_dict(cls, payload: dict[str, Any]) -> "SmokeReport":
@@ -103,21 +101,21 @@ class SmokeReport:
 def _default_generator(platform: str) -> Generator:
     """Build the real generation entry point for *platform*.
 
-    Uses the public ``TritonKernelAgent.generate_kernel`` with the
+    Uses the public ``KernelGenerationAgent.generate_kernel`` with the
     platform's native kernel backend (musa → "musa" bundle backend,
     cuda/xpu → "triton"). Returns the agent's result dict, whose
     ``success`` flag is the gate.
     """
 
     def generate(problem_description: str) -> dict[str, Any]:
-        from triton_kernel_agent import TritonKernelAgent  # noqa: PLC0415
+        from zjlab_agent import KernelGenerationAgent  # noqa: PLC0415
 
         kernel_backend = "musa" if platform == "musa" else "triton"
         # Real-machine test execution (import torch_musa + extension load +
         # kernel run) easily exceeds the 30s library default on MUSA, so the
         # smoke lane exposes the timeout as an env knob (default 300s).
         test_timeout_s = int(os.getenv("KERNELAGENT_TEST_TIMEOUT", "300"))
-        agent = TritonKernelAgent(
+        agent = KernelGenerationAgent(
             target_platform=get_platform(platform),
             kernel_backend=kernel_backend,
             test_timeout_s=test_timeout_s,
@@ -140,7 +138,7 @@ def _default_benchmarker_factory(
     """
     if platform in PENDING_PLATFORMS:
         return None
-    from triton_kernel_agent.platform.registry import registry  # noqa: PLC0415
+    from zjlab_agent.platform.registry import registry  # noqa: PLC0415
 
     if not registry.has("benchmarker", platform):
         return None

@@ -13,8 +13,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from tests.gate_protocol.corpus import build_gate_sample_set  # noqa: E402
-from triton_kernel_agent import test_validation  # noqa: E402
-from triton_kernel_agent.gate_consistency import Verdict  # noqa: E402
+from zjlab_agent import test_validation  # noqa: E402
+from zjlab_agent.gate_consistency import Verdict  # noqa: E402
 
 
 def _static_guard_verdict(sample) -> Verdict | None:

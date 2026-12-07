@@ -55,6 +55,11 @@ AVAILABLE_MODELS = [
         provider_classes=[OpenAIProvider],
         description="GPT-5.6 Sol flagship model",
     ),
+    ModelConfig(
+        name="gpt-6.2-sol",
+        provider_classes=[OpenAIProvider],
+        description="OpenAI GPT-6.2 Sol - medium reasoning by default",
+    ),
     # Anthropic Claude 4 Models (Latest)
     ModelConfig(
         name="claude-opus-4-6",

@@ -20,9 +20,9 @@ so these tests pin the text the model actually receives: a token target, a
 dtype-set contract, and the canonical setup.py shape.
 """
 
-from triton_kernel_agent.kernel_backend import get_kernel_backend
-from triton_kernel_agent.platform_config import get_platform
-from triton_kernel_agent.prompt_manager import PromptManager
+from zjlab_agent.backend_registry import get_kernel_backend
+from zjlab_agent.platform_config import get_platform
+from zjlab_agent.prompt_manager import PromptManager
 
 
 RMSNORM_PROBLEM = """

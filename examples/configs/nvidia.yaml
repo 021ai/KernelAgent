@@ -51,6 +51,6 @@ platform:
   rag_prescriber: nvidia
 
 templates:
-  kernel_optimization: triton_kernel_agent/templates/kernel_optimization.j2
-  reflexion_prompt: triton_kernel_agent/templates/reflexion_prompt.j2
-  triton_guidelines: triton_kernel_agent/templates/triton_guidelines.j2
+  kernel_optimization: zjlab_agent/templates/kernel_optimization.j2
+  reflexion_prompt: zjlab_agent/templates/reflexion_prompt.j2
+  triton_guidelines: zjlab_agent/templates/triton_guidelines.j2

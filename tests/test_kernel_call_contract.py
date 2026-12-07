@@ -12,10 +12,10 @@ from unittest.mock import Mock
 
 import pytest
 
-from triton_kernel_agent.agent import TritonKernelAgent
-from triton_kernel_agent.platform_config import get_platform
-from triton_kernel_agent.prompt_manager import PromptManager
-from triton_kernel_agent.test_validation import validate_test_kernel_call_binding
+from zjlab_agent.generation.kernel_generation import KernelGenerationAgent
+from zjlab_agent.platform_config import get_platform
+from zjlab_agent.prompt_manager import PromptManager
+from zjlab_agent.test_validation import validate_test_kernel_call_binding
 
 
 DIRECT_CALL_TEST = '''
@@ -159,7 +159,7 @@ def test_test_without_kernel_reference_passes():
 
 
 def make_agent(platform):
-    agent = TritonKernelAgent.__new__(TritonKernelAgent)
+    agent = KernelGenerationAgent.__new__(KernelGenerationAgent)
     agent.provider = object()
     agent.model_name = "test-model"
     agent._platform_config = platform

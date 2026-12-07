@@ -77,7 +77,7 @@ class TestOfflineManifestGateSemanticsIdentical:
     def test_no_mp_process_created(self, tmp_path, monkeypatch):
         manifest = _manifest(tmp_path)
         monkeypatch.setattr(
-            "triton_kernel_agent.opt_worker.OptimizationWorker",
+            "zjlab_agent.optimization.candidate_evaluation.OptimizationWorker",
             _FakeWorker,
             raising=False,
         )
@@ -90,7 +90,7 @@ class TestOfflineManifestGateSemanticsIdentical:
     def test_component_call_graph_matches_online(self, tmp_path, monkeypatch):
         manifest = _manifest(tmp_path)
         monkeypatch.setattr(
-            "triton_kernel_agent.opt_worker.OptimizationWorker",
+            "zjlab_agent.optimization.candidate_evaluation.OptimizationWorker",
             _FakeWorker,
             raising=False,
         )

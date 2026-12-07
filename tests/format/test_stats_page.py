@@ -6,7 +6,7 @@ import tempfile
 from pathlib import Path
 from dataclasses import dataclass
 
-from triton_kernel_agent.experience.format.stats_page import render_stats_page
+from zjlab_agent.experience.format.stats_page import render_stats_page
 from tests.format.conftest import FakeCertifiedSample, FakeBirthCell
 
 

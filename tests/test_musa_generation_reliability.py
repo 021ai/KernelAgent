@@ -3,12 +3,12 @@ import multiprocessing as mp
 
 import pytest
 
-from triton_kernel_agent.agent import TritonKernelAgent
-from triton_kernel_agent.kernel_backend import extract_kernel_bundle, get_kernel_backend
-from triton_kernel_agent.test_validation import validate_test_autograd, validate_test_layout, validate_kernel_globals
-from triton_kernel_agent.worker import LLMCallResult, VerificationWorker
-from triton_kernel_agent.prompt_manager import PromptManager
-from triton_kernel_agent.platform_config import get_platform
+from zjlab_agent.generation.kernel_generation import KernelGenerationAgent
+from zjlab_agent.backend_registry import extract_kernel_bundle, get_kernel_backend
+from zjlab_agent.test_validation import validate_test_autograd, validate_test_layout, validate_kernel_globals
+from zjlab_agent.verification.candidate_validation import LLMCallResult, VerificationWorker
+from zjlab_agent.prompt_manager import PromptManager
+from zjlab_agent.platform_config import get_platform
 
 
 BAD_TEST = '''
@@ -109,7 +109,7 @@ def test_factory_input_transfers_require_shared_layout_mover(transfer):
 
 
 def test_layout_error_repairs_test_before_kernel_generation():
-    agent = TritonKernelAgent.__new__(TritonKernelAgent)
+    agent = KernelGenerationAgent.__new__(KernelGenerationAgent)
     agent.provider = object()
     agent.model_name = 'test-model'
     agent._platform_config = get_platform('musa')
@@ -220,7 +220,7 @@ def g():
 
 
 def test_invalid_test_repairs_before_kernel_generation():
-    agent = TritonKernelAgent.__new__(TritonKernelAgent)
+    agent = KernelGenerationAgent.__new__(KernelGenerationAgent)
     agent.provider = object()
     agent.model_name = "test-model"
     agent.prompt_manager = Mock()
@@ -234,7 +234,7 @@ def test_invalid_test_repairs_before_kernel_generation():
 
 
 def test_invalid_test_repair_is_bounded():
-    agent = TritonKernelAgent.__new__(TritonKernelAgent)
+    agent = KernelGenerationAgent.__new__(KernelGenerationAgent)
     agent.provider = object()
     agent.model_name = "test-model"
     agent.prompt_manager = Mock()
@@ -248,7 +248,7 @@ def test_invalid_test_repair_is_bounded():
 
 
 def test_missing_provider_never_falls_back_to_mock_correctness_test():
-    agent = TritonKernelAgent.__new__(TritonKernelAgent)
+    agent = KernelGenerationAgent.__new__(KernelGenerationAgent)
     agent.provider = None
     with pytest.raises(RuntimeError, match='mock fallback disabled'):
         agent._generate_test('formula')
@@ -314,3 +314,22 @@ def test_musa_prompts_cover_generic_repeated_failures():
     generation = manager.render_kernel_generation_prompt("formula", GOOD_TEST)
     assert "implementation-only" in generation
     assert "declarations and definitions" in generation
+
+
+def test_optimization_retains_last_well_formed_candidate_on_malformed_refinement(tmp_path):
+    w = worker(tmp_path)
+    bundle = extract_kernel_bundle(bundle_text())
+    w._single_verification_pass = Mock(return_value=(False, "log", "SyntaxError: fixture", None))
+    w._refine_kernel = Mock(return_value="not a MUSA bundle")
+    w._write_kernel = Mock(wraps=w._write_kernel)
+
+    success, retained, feedback = w.verify_with_refinement(bundle, ['print("PASS")'], "formula")
+
+    assert not success
+    assert retained is bundle
+    assert feedback.startswith("Malformed LLM kernel response:")
+    assert w._single_verification_pass.call_count == 1
+    assert w._write_kernel.call_count == 1
+    assert w._refine_kernel.call_args.args[1] == {
+        "stdout": "log", "stderr": "SyntaxError: fixture", "error_type": "compilation",
+    }

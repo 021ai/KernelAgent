@@ -37,8 +37,8 @@ from pathlib import Path
 _ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(_ROOT))
 
-from triton_kernel_agent import test_validation  # noqa: E402
-from triton_kernel_agent.gate_consistency import (  # noqa: E402
+from zjlab_agent import test_validation  # noqa: E402
+from zjlab_agent.gate_consistency import (  # noqa: E402
     Verdict,
     assert_consistent,
     run_consistency_matrix,
@@ -274,7 +274,7 @@ def main() -> int:
     workdir = out / "sandbox"
     workdir.mkdir(parents=True, exist_ok=True)
     case_suite = Path(
-        args.portable_root or (_ROOT / "triton_kernel_agent" / "case_suite.py")
+        args.portable_root or (_ROOT / "zjlab_agent" / "case_suite.py")
     ).resolve()
 
     samples = build_gate_sample_set()

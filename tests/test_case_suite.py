@@ -5,14 +5,14 @@ from types import ModuleType
 import pytest
 import torch
 
-from triton_kernel_agent.case_suite import (
+from zjlab_agent.case_suite import (
     benchmark_cases, load_cases, measurement_is_covered, move, paired_cases, reference_contracts,
     reference_slices, suite_test, verify_cases,
     run_guarded_test,
 )
-from triton_kernel_agent.experience import ExperienceRecord, OperatorSignature, SQLiteExperienceStore
-from triton_kernel_agent.experience.experiment_db import run_report
-from triton_kernel_agent.experience.graph_identity import trace_reference_graph
+from zjlab_agent.experience import ExperienceRecord, OperatorSignature, SQLiteExperienceStore
+from zjlab_agent.experience.experiment_db import run_report
+from zjlab_agent.experience.graph_identity import trace_reference_graph
 
 SOURCE = '''import torch
 class Model(torch.nn.Module):
@@ -161,7 +161,7 @@ def test_case_correctness_and_timings_are_separate_immutable_evidence(tmp_path):
 
 
 def test_single_forward_default_keeps_paired_windows_and_database_contract(tmp_path):
-    from triton_kernel_agent.measurement_policy import interleaved_pair
+    from zjlab_agent.measurement_policy import interleaved_pair
     source = SOURCE[:SOURCE.index('def get_test_cases')].replace(
         'torch.randn(2, 4)', 'torch.randn(4, 10)[:, ::2]')
     module = problem(source)
@@ -234,7 +234,7 @@ def test_missing_expected_coverage_is_recorded_without_fabricated_success(tmp_pa
 def test_companion_runs_before_primary_and_does_not_skip_coverage(tmp_path):
     import logging
     from types import SimpleNamespace
-    from triton_kernel_agent.worker import VerificationWorker
+    from zjlab_agent.verification.candidate_validation import VerificationWorker
     worker = VerificationWorker.__new__(VerificationWorker)
     worker.workdir = tmp_path
     worker.kernel_file = tmp_path / "kernel.py"

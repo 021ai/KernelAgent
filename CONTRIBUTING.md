@@ -51,7 +51,7 @@ uv run pytest tests/ -v
 Coverage (optional):
 
 ```bash
-uv run pytest tests/ -v --cov=triton_kernel_agent
+uv run pytest tests/ -v --cov=zjlab_agent
 ```
 
 End‑to‑end example (requires network + GPU):
@@ -111,7 +111,7 @@ licensed under the `LICENSE` file in the root of this repository.
 Keep existing upstream copyright and attribution notices when editing inherited files.
 
 ## Notes for Kernel/Template Contributions
-- Changes to Jinja2 templates in `triton_kernel_agent/templates/` should be validated with an
+- Changes to Jinja2 templates in `zjlab_agent/templates/` should be validated with an
   end‑to‑end run (see e2e section) since they affect generation behavior.
 - For GPU kernels or performance‑sensitive code, include a short note about
   observed correctness and performance if available.

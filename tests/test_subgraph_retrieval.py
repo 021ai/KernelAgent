@@ -3,10 +3,10 @@ import json
 
 import pytest
 
-from triton_kernel_agent.experience import ExperienceRecord, SQLiteExperienceStore, build_operator_signature
-from triton_kernel_agent.experience.models import OperatorSignature
-from triton_kernel_agent.experience.store import format_experience_context
-from triton_kernel_agent.experience.subgraph import contained_region
+from zjlab_agent.experience import ExperienceRecord, SQLiteExperienceStore, build_operator_signature
+from zjlab_agent.experience.models import OperatorSignature
+from zjlab_agent.experience.store import format_experience_context
+from zjlab_agent.experience.subgraph import contained_region
 
 
 def graph(ops, *, family='unclassified', stride=(8, 1)):
@@ -117,7 +117,7 @@ def test_resource_bound_fails_closed():
 
 
 def measured_record(signature, candidate_ms, *, reported_outcome='regressed', direction='forward', source='candidate'):
-    from triton_kernel_agent.measurement_policy import interleaved_pair
+    from zjlab_agent.measurement_policy import interleaved_pair
     before, after = interleaved_pair(lambda role: {
         'samples_ms': [1.0 if role == 'parent' else candidate_ms] * 3,
     }, 'parent', 'candidate')

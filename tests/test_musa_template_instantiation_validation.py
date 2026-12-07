@@ -15,11 +15,11 @@ import re
 
 import pytest
 
-from triton_kernel_agent.kernel_backend import (
+from zjlab_agent.backend_registry import (
     extract_kernel_bundle,
     validate_template_instantiations,
 )
-from triton_kernel_agent.worker import VerificationWorker
+from zjlab_agent.verification.candidate_validation import VerificationWorker
 
 
 # --- real bundle evidence -------------------------------------------------
@@ -259,7 +259,7 @@ def _worker():
     worker.logger = type("L", (), {"error": lambda *a, **k: None,
                                    "warning": lambda *a, **k: None,
                                    "info": lambda *a, **k: None})()
-    from triton_kernel_agent.kernel_backend import get_kernel_backend
+    from zjlab_agent.backend_registry import get_kernel_backend
 
     worker._kernel_backend = get_kernel_backend("musa")
     worker.last_case_results = []
@@ -291,7 +291,7 @@ def test_verification_pass_defers_to_the_tests_when_arity_matches():
 
 def test_instantiation_drift_is_named_across_rounds():
     """A2: an instantiation arity that changes between rounds is named explicitly."""
-    from triton_kernel_agent.kernel_backend import KernelBundle
+    from zjlab_agent.backend_registry import KernelBundle
 
     worker = _worker()
     worker._run_test = lambda: pytest.fail("the build must not run")

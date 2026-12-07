@@ -12,214 +12,122 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-import os
-import tempfile
+"""Config injection contracts for functions, methods and constructors."""
 
 import pytest
 
 from utils.config_injectable import config_injectable
 
 
-@config_injectable
-def sample_func(a, b, c=10):
-    return a + b + c
+def _argument_values(a, b, c=10):
+    return a, b, c
 
 
-def test_config_injectable_all_args_provided():
-    """All arguments passed directly; no config needed."""
-    assert sample_func(1, 2, c=3) == 6
+_configured_function = config_injectable(_argument_values)
 
 
-def test_config_injectable_from_yaml():
-    """All arguments filled from a YAML config file."""
-    with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml", delete=False) as f:
-        f.write("a: 5\nb: 10\nc: 20\n")
-        f.flush()
-        try:
-            assert sample_func(config=f.name) == 35
-        finally:
-            os.unlink(f.name)
-
-
-def test_config_injectable_partial_override():
-    """Positional args take precedence; config fills the rest."""
-    with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml", delete=False) as f:
-        f.write("b: 100\nc: 200\n")
-        f.flush()
-        try:
-            assert sample_func(1, config=f.name) == 301
-        finally:
-            os.unlink(f.name)
-
-
-def test_config_injectable_missing_required():
-    """Raises TypeError when required arguments are missing."""
-    with pytest.raises(TypeError, match="Missing required arguments"):
-        sample_func(1)
-
-
-class SampleClass:
+class _ExampleMethods:
     @config_injectable
-    def add(self, a, b, c=10):
-        return a + b + c
-
-
-def test_config_injectable_class_method():
-    """Decorator works on instance methods; self is bound normally."""
-    obj = SampleClass()
-    with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml", delete=False) as f:
-        f.write("b: 100\nc: 200\n")
-        f.flush()
-        try:
-            assert obj.add(1, config=f.name) == 301
-        finally:
-            os.unlink(f.name)
+    def values(self, a, b, c=10):
+        return _argument_values(a, b, c)
 
 
 @config_injectable
-class SampleClassDecorated:
+class _ConfiguredInstance:
     def __init__(self, a, b, c=10):
-        self.a = a
-        self.b = b
-        self.c = c
-
-
-def test_config_injectable_class_init_no_config():
-    """Decorated class works normally without a config file."""
-    obj = SampleClassDecorated(1, 2, c=3)
-    assert obj.a == 1
-    assert obj.b == 2
-    assert obj.c == 3
-
-
-def test_config_injectable_class_init():
-    """Decorator on a class injects config into __init__."""
-    with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml", delete=False) as f:
-        f.write("a: 5\nb: 10\nc: 20\n")
-        f.flush()
-        try:
-            obj = SampleClassDecorated(config=f.name)
-            assert obj.a == 5
-            assert obj.b == 10
-            assert obj.c == 20
-        finally:
-            os.unlink(f.name)
-
-
-def test_config_injectable_class_init_partial():
-    """Explicit args override config values during class init."""
-    with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml", delete=False) as f:
-        f.write("a: 999\nb: 100\nc: 200\n")
-        f.flush()
-        try:
-            obj = SampleClassDecorated(1, config=f.name)
-            assert obj.a == 1  # explicit overrides yaml's 999
-            assert obj.b == 100
-            assert obj.c == 200
-        finally:
-            os.unlink(f.name)
-
-
-def test_config_injectable_missing_required_from_yaml():
-    """Raises TypeError when YAML config only provides some required arguments."""
-    with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml", delete=False) as f:
-        f.write("a: 5\n")
-        f.flush()
-        try:
-            with pytest.raises(TypeError, match="Missing required arguments"):
-                sample_func(config=f.name)
-        finally:
-            os.unlink(f.name)
-
-
-# ---------------------------------------------------------------------------
-# VAR_KEYWORD (**kwargs) handling
-# ---------------------------------------------------------------------------
+        self.values = _argument_values(a, b, c)
 
 
 @config_injectable
-class ClassWithVarKw:
+class _OptionsInstance:
     def __init__(self, name, mode="default", **extra):
-        self.name = name
-        self.mode = mode
-        self.extra = extra
-
-
-def test_var_keyword_no_config():
-    """Extra kwargs are forwarded without double-nesting."""
-    obj = ClassWithVarKw("test", foo=1, bar=2)
-    assert obj.name == "test"
-    assert obj.mode == "default"
-    assert obj.extra == {"foo": 1, "bar": 2}
-
-
-def test_var_keyword_with_config():
-    """Named params from YAML + explicit extra kwargs coexist."""
-    with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml", delete=False) as f:
-        f.write("name: from_yaml\nmode: fast\n")
-        f.flush()
-        try:
-            obj = ClassWithVarKw(config=f.name, warmup=25, repeat=100)
-            assert obj.name == "from_yaml"
-            assert obj.mode == "fast"
-            assert obj.extra == {"warmup": 25, "repeat": 100}
-        finally:
-            os.unlink(f.name)
-
-
-def test_var_keyword_no_extras():
-    """VAR_KEYWORD param doesn't leak into the result when empty."""
-    with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml", delete=False) as f:
-        f.write("name: solo\n")
-        f.flush()
-        try:
-            obj = ClassWithVarKw(config=f.name)
-            assert obj.name == "solo"
-            assert obj.extra == {}
-        finally:
-            os.unlink(f.name)
+        self.settings = name, mode, extra
 
 
 @config_injectable
-def func_with_var_kw(a, b=10, **opts):
-    return {"a": a, "b": b, "opts": opts}
+def _configured_options(a, b=10, **opts):
+    return a, b, opts
 
 
-def test_var_keyword_function():
-    """VAR_KEYWORD works correctly on decorated functions too."""
-    with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml", delete=False) as f:
-        f.write("a: 1\nb: 2\n")
-        f.flush()
-        try:
-            result = func_with_var_kw(config=f.name, debug=True)
-            assert result == {"a": 1, "b": 2, "opts": {"debug": True}}
-        finally:
-            os.unlink(f.name)
+@pytest.fixture
+def from_yaml(tmp_path):
+    def create(content):
+        settings = tmp_path / "settings.yaml"
+        settings.write_text(content, encoding="utf-8")
+        return {"config": settings}
+
+    return create
 
 
-def test_var_keyword_yaml_extras_forwarded():
-    """YAML keys that don't match named params are forwarded via **kwargs."""
-    with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml", delete=False) as f:
-        f.write("a: 1\nb: 2\nextra_one: 100\nextra_two: 200\n")
-        f.flush()
-        try:
-            result = func_with_var_kw(config=f.name)
-            assert result == {
-                "a": 1,
-                "b": 2,
-                "opts": {"extra_one": 100, "extra_two": 200},
-            }
-        finally:
-            os.unlink(f.name)
+@pytest.mark.parametrize(
+    ("args", "provided", "settings", "expected"),
+    [
+        pytest.param((1, 2), {"c": 3}, None, (1, 2, 3), id="explicit"),
+        pytest.param((), {}, "a: 5\nb: 10\nc: 20\n", (5, 10, 20), id="yaml"),
+        pytest.param((1,), {}, "a: 999\nb: 100\nc: 200\n", (1, 100, 200), id="positional-wins"),
+    ],
+)
+def test_injection_across_functions_and_constructors(args, provided, settings, expected, from_yaml):
+    options = {**(from_yaml(settings) if settings is not None else {}), **provided}
+    assert _configured_function(*args, **options) == expected
+    assert _ConfiguredInstance(*args, **options).values == expected
 
 
-def test_var_keyword_yaml_extras_explicit_override():
-    """Explicit kwargs override same-named YAML extras."""
-    with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml", delete=False) as f:
-        f.write("a: 1\nextra: from_yaml\n")
-        f.flush()
-        try:
-            result = func_with_var_kw(config=f.name, extra="from_kwarg")
-            assert result == {"a": 1, "b": 10, "opts": {"extra": "from_kwarg"}}
-        finally:
-            os.unlink(f.name)
+def test_injection_binds_the_instance_method(from_yaml):
+    options = from_yaml("b: 100\nc: 200\n")
+    assert _ExampleMethods().values(1, **options) == (1, 100, 200)
+
+
+@pytest.mark.parametrize(
+    ("args", "settings"),
+    [
+        pytest.param((1,), None, id="explicit-missing"),
+        pytest.param((), "a: 5\n", id="yaml-missing"),
+    ],
+)
+def test_injection_rejects_missing_required_values(args, settings, from_yaml):
+    options = from_yaml(settings) if settings is not None else {}
+    with pytest.raises(TypeError, match="Missing required arguments"):
+        _configured_function(*args, **options)
+
+
+@pytest.mark.parametrize(
+    ("args", "settings", "provided", "expected"),
+    [
+        pytest.param(("test",), None, {"foo": 1, "bar": 2}, ("test", "default", {"foo": 1, "bar": 2}), id="explicit"),
+        pytest.param((), "name: from_yaml\nmode: fast\n", {"warmup": 25, "repeat": 100},
+                     ("from_yaml", "fast", {"warmup": 25, "repeat": 100}), id="yaml-and-extras"),
+        pytest.param((), "name: solo\n", {}, ("solo", "default", {}), id="no-extras"),
+    ],
+)
+def test_constructor_injection_preserves_extra_kwargs(args, settings, provided, expected, from_yaml):
+    options = {**(from_yaml(settings) if settings is not None else {}), **provided}
+    assert _OptionsInstance(*args, **options).settings == expected
+
+
+@pytest.mark.parametrize(
+    ("settings", "provided", "expected"),
+    [
+        pytest.param("a: 1\nb: 2\n", {"debug": True}, (1, 2, {"debug": True}), id="explicit-extra"),
+        pytest.param("a: 1\nb: 2\nextra_one: 100\nextra_two: 200\n", {},
+                     (1, 2, {"extra_one": 100, "extra_two": 200}), id="yaml-extras"),
+        pytest.param("a: 1\nextra: from_yaml\n", {"extra": "from_kwarg"},
+                     (1, 10, {"extra": "from_kwarg"}), id="same-key-override"),
+    ],
+)
+def test_function_injection_preserves_extra_kwargs(settings, provided, expected, from_yaml):
+    assert _configured_options(**from_yaml(settings), **provided) == expected
+
+
+def test_yaml_values_preserve_positional_only_and_variadic_arguments(tmp_path):
+    @config_injectable
+    def target(first, /, second=2, *extra, choice, **options):
+        return first, second, extra, choice, options
+
+    settings = tmp_path / "arguments.yaml"
+    settings.write_text("first: 4\nchoice: from_yaml\nflag: true\n", encoding="utf-8")
+
+    assert target(config=settings) == (4, 2, (), "from_yaml", {"flag": True})
+    assert target(5, 6, 7, config=settings, flag=False) == (
+        5, 6, (7,), "from_yaml", {"flag": False},
+    )

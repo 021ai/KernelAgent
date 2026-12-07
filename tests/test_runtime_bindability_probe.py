@@ -24,7 +24,7 @@ behaviour as well.
 import pytest
 import torch
 
-from triton_kernel_agent.kernel_call_binding import (
+from zjlab_agent.kernel_call_binding import (
     KernelCallBindingError,
     bind_kernel_call,
     kernel_signature_bindability,

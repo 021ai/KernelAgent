@@ -5,10 +5,10 @@ from unittest.mock import Mock
 
 import pytest
 
-from triton_kernel_agent.agent import TritonKernelAgent
-from triton_kernel_agent.llm_truncation import LLMCallResult
-from triton_kernel_agent.experience import ExperienceRecord, SQLiteExperienceStore, build_operator_signature
-from triton_kernel_agent.experience import generation
+from zjlab_agent.generation.kernel_generation import KernelGenerationAgent
+from zjlab_agent.llm_truncation import LLMCallResult
+from zjlab_agent.experience import ExperienceRecord, SQLiteExperienceStore, build_operator_signature
+from zjlab_agent.experience import generation
 
 SOURCE = '''import torch
 class Model(torch.nn.Module):
@@ -97,7 +97,7 @@ def test_reworded_joint_generation_retrieves_only_complete_joint_seed(memory, mo
 
 def test_agent_prompt_and_child_completion_audit(memory):
     store,records=memory
-    agent=TritonKernelAgent.__new__(TritonKernelAgent)
+    agent=KernelGenerationAgent.__new__(KernelGenerationAgent)
     agent.num_workers=1;agent.provider=Mock();agent.provider.supports_multiple_completions.return_value=False
     agent.logger=Mock();agent.model_name='fixture';agent.no_cusolver=False
     agent._platform_config=SimpleNamespace(name='musa');agent._kernel_backend=SimpleNamespace(name='musa')
@@ -151,7 +151,7 @@ def test_shared_validated_text_is_not_duplicated_across_channels(memory):
 
 
 def test_unused_joint_budget_keeps_positive_and_caution_in_both_directions(memory):
-    from triton_kernel_agent.measurement_policy import interleaved_pair
+    from zjlab_agent.measurement_policy import interleaved_pair
     store,records=memory
     store.quarantine('case',records['joint'].id,'No eligible shared text in this fixture')
     before,after=interleaved_pair(lambda role:{'samples_ms':[1.0 if role=='parent' else 1.01]*3},'parent','candidate')

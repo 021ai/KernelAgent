@@ -1,15 +1,17 @@
+import os
+from shutil import copytree
 from unittest.mock import Mock
 
 import pytest
 
-from triton_kernel_agent.agent import (
-    TritonKernelAgent,
+from zjlab_agent.generation.kernel_generation import (
+    KernelGenerationAgent,
     validate_generated_test_input_contract,
 )
-from triton_kernel_agent.musa_knowledge import MUSAKnowledgePack
-from triton_kernel_agent.platform_config import get_platform
-from triton_kernel_agent.prompt_context import ProblemContextBuilder
-from triton_kernel_agent.prompt_manager import PromptManager
+from zjlab_agent.musa_knowledge import MUSAKnowledgePack
+from zjlab_agent.platform_config import get_platform
+from zjlab_agent.prompt_context import ProblemContextBuilder
+from zjlab_agent.prompt_manager import PromptManager
 
 
 _RMSNORM_PROBLEM = """
@@ -28,6 +30,40 @@ def get_inputs():
 def get_init_inputs():
     return [N, EPS]
 """
+
+
+def test_legacy_prompt_imports_share_implementations():
+    from importlib import import_module
+
+    modules = {
+        "prompt_manager": "manager",
+        "prompt_context": "context",
+        "prompt_templates": "catalog",
+        "musa_knowledge": "knowledge",
+    }
+    for legacy, location in modules.items():
+        assert import_module(f"zjlab_agent.{legacy}") is import_module(
+            f"zjlab_agent.prompts.{location}"
+        )
+
+
+def test_template_reload_reads_disk_even_when_mtime_is_unchanged(tmp_path):
+    directory = tmp_path / "templates"
+    copytree(PromptManager().templates_dir, directory)
+    manager = PromptManager(templates_dir=str(directory))
+    path = directory / manager.kernel_backend.guidelines_template
+    original = manager.render_triton_guidelines()
+    original_stat = path.stat()
+
+    path.write_text("updated guidelines")
+    os.utime(path, ns=(original_stat.st_atime_ns, original_stat.st_mtime_ns))
+    manager.add_template("custom", "Hello {{ name }}")
+    assert manager.render_custom_template("custom", name="operator") == "Hello operator"
+    assert manager.render_triton_guidelines() == original
+
+    manager.reload_templates()
+    assert manager.render_triton_guidelines() == "updated guidelines"
+    assert "custom" not in manager.list_templates()
 
 
 def test_problem_context_builder_extracts_contract():
@@ -100,7 +136,7 @@ def test_generate_test_retries_once_after_input_contract_violation():
         _RMSNORM_PROBLEM + "\ninputs = get_inputs()\ninit_inputs = get_init_inputs()\n"
     )
     responses = iter([invalid, valid])
-    agent = TritonKernelAgent.__new__(TritonKernelAgent)
+    agent = KernelGenerationAgent.__new__(KernelGenerationAgent)
     agent.provider = object()
     agent.model_name = "test-model"
     agent.prompt_manager = Mock()

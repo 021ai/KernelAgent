@@ -28,3 +28,18 @@ class ModelConfig:
     name: str
     provider_classes: list[Type[BaseProvider]]
     description: str = ""
+
+    def ordered_providers(
+        self, preferred: Type[BaseProvider] | None = None
+    ) -> list[Type[BaseProvider]]:
+        """Apply a preferred provider while keeping configured fallback order."""
+        if preferred is None:
+            return self.provider_classes
+        if preferred in self.provider_classes:
+            return [preferred]
+        allowed = [provider.__name__ for provider in self.provider_classes]
+        raise ValueError(
+            f"Preferred provider '{preferred.__name__}' "
+            f"is not configured for model '{self.name}'. "
+            f"Allowed providers: {allowed}"
+        )

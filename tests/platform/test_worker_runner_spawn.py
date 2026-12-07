@@ -18,8 +18,8 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from triton_kernel_agent.platform.mp_context import primitives_for  # noqa: E402
-from triton_kernel_agent.platform.nvidia import NvidiaWorkerRunner  # noqa: E402
+from zjlab_agent.platform.mp_context import primitives_for  # noqa: E402
+from zjlab_agent.platform.nvidia import NvidiaWorkerRunner  # noqa: E402
 
 
 class _PicklableQueuePlaceholder:
@@ -139,7 +139,7 @@ class TestRunWorkersSpawnArgsPicklable:
         # Full args tuple pickled in the spy ctor (spawn-safety contract).
         assert proc._pickled  # non-empty pickle bytes
         # Target is the module-level worker function (picklable by name).
-        assert proc.target.__name__ == "_nvidia_worker_process"
+        assert proc.target.__name__ == "execute_optimization_job"
 
     def test_musa_runner_resolves_spawn(self):
         runner = _make_runner("musa")
@@ -155,3 +155,45 @@ class TestRunWorkersSpawnArgsPicklable:
     def test_primitives_for_musa_spawn(self):
         assert primitives_for("musa").method == "spawn"
         assert primitives_for("cuda").method == "default"
+
+
+def _publish_large_result(job, result_queue):
+    result_queue.put({"success": True, "worker_id": job.worker_id, "kernel_code": "x" * 200_000})
+
+
+def test_shared_musa_pool_drains_large_spawn_results(tmp_path, monkeypatch):
+    from zjlab_agent.platform import worker_pool
+
+    runner = _make_runner("musa")
+    runner.log_dir = tmp_path
+    monkeypatch.setattr(worker_pool, "execute_optimization_job", _publish_large_result)
+    rows = runner.run_workers(
+        candidates=[_candidate(), _candidate()], round_num=1,
+        problem_file=tmp_path / "problem.py", test_code=["pass"], pytorch_baseline=1.0,
+        shared_history=[], shared_reflexions=[],
+    )
+    assert {row["worker_id"] for row in rows} == {0, 1}
+    assert all(len(row["kernel_code"]) == 200_000 for row in rows)
+
+
+def test_shared_pool_cleans_up_after_partial_start(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+
+    runner = _make_runner("musa")
+    runner.log_dir = tmp_path
+    stopped = Mock()
+    stopped.is_alive.side_effect = [True, False]
+    output = Mock()
+    monkeypatch.setattr(runner, "_mp_primitives", Mock(Queue=Mock(return_value=output)))
+    monkeypatch.setattr(runner, "_start_candidate", Mock(side_effect=[stopped, OSError("startup")]))
+
+    with pytest.raises(OSError, match="startup"):
+        runner.run_workers(
+            candidates=[_candidate(), _candidate()], round_num=1,
+            problem_file=tmp_path / "problem.py", test_code=["pass"], pytorch_baseline=1.0,
+            shared_history=[], shared_reflexions=[],
+        )
+    stopped.terminate.assert_called_once()
+    stopped.close.assert_called_once()
+    output.close.assert_called_once()
+    output.join_thread.assert_called_once()

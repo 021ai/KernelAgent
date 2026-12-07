@@ -65,18 +65,27 @@ class ExportResult:
     rejected: list[dict[str, str]] = field(default_factory=list)
     signature_digests: list[str] = field(default_factory=list)
     heldout: dict[str, Any] = field(default_factory=dict)
+    # D2: whether the export was audited against a non-empty heldout set.
+    # ``heldout_declared=False`` means ``leaks`` is meaningless (the checker
+    # was a no-op), so ``ok`` must not be trusted.
+    heldout_declared: bool = False
+    heldout_checked_samples: int = 0
 
     @property
     def ok(self) -> bool:
         """Acceptance: no validation error, no leak, purity above the gate.
 
         An empty store is a valid run (empty JSONL, no error) — the purity
-        gate only applies once something was actually exported.
+        gate only applies once something was actually exported.  A non-empty
+        export without a heldout declaration is **not** acceptable: the
+        leakage checker would be a no-op, so ``leaks == []`` proves nothing.
         """
         if self.validate_errors or self.leaks:
             return False
         if self.sft_rows == 0 and self.rl_rows == 0:
             return True
+        if not self.heldout_declared:
+            return False
         return self.purity >= MIN_PURITY
 
     def to_dict(self) -> dict[str, Any]:
@@ -103,6 +112,8 @@ class ExportResult:
             "rejected": self.rejected,
             "signature_digests": self.signature_digests,
             "heldout": self.heldout,
+            "heldout_declared": self.heldout_declared,
+            "heldout_checked_samples": self.heldout_checked_samples,
             "ok": self.ok,
         }
 
@@ -381,10 +392,18 @@ def run_export(
     errors = validate_output_files(sft_path, rl_path)
     spec = heldout or HeldoutSpec()
     leaks = check_leakage(certified, spec)
-    # Delivery-verified samples over everything that reached a file.  Every
+    # D2: an empty spec makes check_leakage a no-op; surface that instead of
+    # letting ``leaks == []`` masquerade as "clean".
+    heldout_declared = spec.declared
+    if not heldout_declared and (sft_rows or rl_rows):
+        errors = list(errors) + [
+            "heldout_not_declared: leakage audit was a no-op "
+            "(pass --heldout-families/--heldout-digests)"
+        ]
+    # Delivery-verified samples over everything that was certified.  Every
     # exported attempt is certified by construction, so this only drops below
     # 1.0 when a certified attempt produced no row at all.
-    pur = purity(len(exported_attempts), len(exported_attempts)) if exported_attempts else 0.0
+    pur = purity(len(exported_attempts), len(certified)) if certified else 0.0
 
     result = ExportResult(
         out_dir=out,
@@ -409,6 +428,8 @@ def run_export(
             s.birth_cell.operator_signature_digest for s in certified
         }),
         heldout=spec.to_dict(),
+        heldout_declared=heldout_declared,
+        heldout_checked_samples=len(certified) if heldout_declared else 0,
     )
     report_path.write_text(
         json.dumps(result.to_dict(), ensure_ascii=False, indent=2),

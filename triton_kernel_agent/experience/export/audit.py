@@ -25,11 +25,22 @@ class HeldoutSpec:
     families: tuple[str, ...] = ()
     label: str = "heldout"
 
+    @property
+    def declared(self) -> bool:
+        """True when the spec names at least one held-out key.
+
+        An empty spec makes ``check_leakage`` a no-op, so callers must treat
+        "not declared" differently from "declared and clean" — otherwise
+        ``leaks == []`` silently masquerades as a passing audit (D2).
+        """
+        return bool(self.digests or self.families)
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "digests": list(self.digests),
             "families": list(self.families),
             "label": self.label,
+            "declared": self.declared,
         }
 
 

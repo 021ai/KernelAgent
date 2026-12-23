@@ -85,10 +85,14 @@ class OpenAICompatibleProvider(BaseProvider):
             # covered 24,840 tokens, so full-length responses were cut and the
             # SDK retried twice (2h15m of waste before the round failed).
             #
-            # Fix P0 (D): disable SDK auto-retry. This is a local single-stream
-            # decoder (~9.4 tok/s); a retry only re-queues another 45-80 min
-            # behind the same lock with no chance of succeeding. Fail the round
-            # fast and let the round budget / next-round backstop handle it.
+            # SDK auto-retry is configurable via OPENAI_MAX_RETRIES (default 0).
+            # A local single-stream decoder (~9.4 tok/s) gains nothing from a
+            # retry that only re-queues another 45-80 min behind the same lock,
+            # so the default stays 0 and the round budget / next-round backstop
+            # handles it. Long batch runs should raise it to 2-3 so that a
+            # transient 429 / 5xx / connection reset (e.g. a network switch
+            # mid-run) is absorbed by the SDK's exponential backoff instead of
+            # failing the case outright.
             client_kwargs: dict[str, Any] = {
                 "api_key": api_key,
                 "timeout": float(os.getenv("OPENAI_TIMEOUT_S", "4800")),

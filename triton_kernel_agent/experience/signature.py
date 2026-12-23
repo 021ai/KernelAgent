@@ -136,6 +136,27 @@ _DECLARABLE_FAMILIES = frozenset(_OPERATOR_KEYWORDS) | {
     "layernorm_backward",
     "rmsnorm_backward",
     "gelu_backward",
+    # normalization variants beyond layernorm/rmsnorm.  The Kernel-Smith
+    # Table-2 benchmark (arXiv:2603.28342 §5.3) names BatchNorm and GroupNorm
+    # explicitly, and a problem file that cannot declare them falls back to the
+    # keyword scan, which classifies a BatchNorm reference as ``reduction``
+    # (it calls ``.mean``/``.var``) and collapses four distinct families onto
+    # one ``semantic_type``.
+    "batchnorm",
+    "groupnorm",
+    "instancenorm",
+    "lrn",
+    "normalize",
+    # loss functions.  Same reason: ``cross_entropy`` was already declarable,
+    # but MSE / NLL / BCE / KL were not, so a loss problem either declared
+    # nothing or was misrouted to ``elementwise``/``reduction``.
+    "mse",
+    "nll_loss",
+    "bce",
+    "kl_div",
+    # reduction variants that are not in the keyword tuple
+    "argmin",
+    "cumprod",
 }
 _IGNORED_TOKENS = {
     "torch",

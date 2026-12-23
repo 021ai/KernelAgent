@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import logging
 import multiprocessing as mp
+import os
 import shutil
 import time
 import traceback
@@ -301,7 +302,12 @@ class NvidiaWorkerRunner(WorkerRunner):
         # Polling the queue while polling joins keeps the pipe drained.
         import queue as _queue_mod
 
-        worker_timeout = 1800  # 30 minutes
+        # A worker that has to benchmark a kernel orders of magnitude slower
+        # than the reference (e.g. a first-attempt MoE GEMM at 137 ms against a
+        # 0.32 ms baseline) can legitimately exceed 30 minutes in one round:
+        # bottleneck analysis + generation + verification + benchmark.  Killing
+        # it discards a *successful* result, so the budget is configurable.
+        worker_timeout = int(os.getenv("KERNELAGENT_WORKER_TIMEOUT", "1800"))
         deadline = time.time() + worker_timeout
         results: list[dict[str, Any]] = []
         remaining_workers = list(workers)

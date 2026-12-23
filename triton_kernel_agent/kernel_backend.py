@@ -233,13 +233,74 @@ def _instantiated_names(kernel_mu: str) -> set[str]:
 
 # Builtin identifiers that MUSA/CUDA kernels may use, permitted only inside a
 # ``__global__`` kernel body (never in a host ``launch_*`` wrapper).
-_MUSA_DEVICE_BUILTIN_TOKENS = (
-    "blockIdx.", "blockDim.", "gridDim.", "threadIdx.",
-)
+#
+# The trailing period is a *discriminator*, not a defect: a device builtin is
+# always used as a member access (``blockIdx.x`` / ``blockDim.x`` /
+# ``gridDim.x`` / ``threadIdx.x``), so it always carries a period. Dropping the
+# period would newly match the legal host declaration ``dim3 blockDim(256, 1,
+# 1);``. The leading ``\b`` narrows the match from an unanchored substring to a
+# word-initial member access, so ``myblockDim.x`` no longer false-positives.
+_MUSA_DEVICE_BUILTIN_RE = re.compile(r"\b(blockIdx|blockDim|gridDim|threadIdx)\.")
 _EXTENSION_NAME_RE = re.compile(r"name[ \t]*=[ \t]*['\"]([^'\"]+)['\"]")
 _RELATIVE_IMPORT_RE = re.compile(
     r"^[ \t]*(?:from[ \t]+\.+|import[ \t]+\.)", re.MULTILINE
 )
+
+
+def _strip_cpp_comments_and_strings(text: str) -> str:
+    """Blank out C/C++ comments and string/char literals, preserving line count.
+
+    The device-builtin scan must only look at *code*. A comment such as
+    ``// Requires n_vec divisible by 2 * blockDim.`` is not host glue, yet a
+    naive substring scan rejects it. This helper removes the non-code regions
+    from the scan domain without weakening the check: every character of real
+    code is preserved verbatim.
+
+    Each stripped region keeps exactly one space per non-empty line and keeps
+    every newline, so ``splitlines()`` yields the same number of lines as the
+    input and reported line numbers never drift.
+
+    Handles ``//`` line comments, ``/* ... */`` block comments, ``"..."`` and
+    ``'...'`` literals (with backslash escapes) and ``R"delim(...)delim"`` raw
+    strings. Comment markers take priority over string markers, matching the
+    C++ lexical rules.
+    """
+    out: list[str] = []
+    i, n = 0, len(text)
+    while i < n:
+        c = text[i]
+        end = None  # end offset of the stripped region (None = plain code)
+        if c == "/" and text[i:i + 2] == "//":
+            end = text.find("\n", i)
+            end = n if end < 0 else end
+        elif c == "/" and text[i:i + 2] == "/*":
+            end = text.find("*/", i + 2)
+            end = n if end < 0 else end + 2
+        elif c == "R" and text[i:i + 2] == 'R"':
+            j = i + 2
+            while j < n and text[j] not in '("\n' and j - i - 2 <= 16:
+                j += 1
+            if j < n and text[j] == "(":
+                term = ")" + text[i + 2:j] + '"'
+                k = text.find(term, j + 1)
+                end = n if k < 0 else k + len(term)
+        elif c in "\"'":
+            j = i + 1
+            while j < n and text[j] != c:
+                j += 2 if text[j] == "\\" else 1
+            end = min(j + 1, n)
+
+        if end is None:
+            out.append(c)
+            i += 1
+            continue
+
+        # Stripped region: one space per non-empty line, newlines preserved.
+        out.append(
+            "\n".join(" " if seg else "" for seg in text[i:end].split("\n"))
+        )
+        i = end
+    return "".join(out)
 
 
 def validate_musa_bundle_semantics(bundle: KernelBundle) -> str | None:
@@ -255,7 +316,9 @@ def validate_musa_bundle_semantics(bundle: KernelBundle) -> str | None:
     3. a relative import in kernel.py, which fails when a bundle is run as a
        top-level script.
     4. MUSA/CUDA device builtins (``blockIdx.`` etc.) appearing inside host
-       ``launch_*`` functions rather than a ``__global__`` kernel body.
+       ``launch_*`` functions rather than a ``__global__`` kernel body. The
+       scan runs on comment- and string-stripped source, so a builtin merely
+       *mentioned* in a comment is not mistaken for host glue.
 
     Returns ``None`` when the bundle looks semantically sound, otherwise a
     human-readable reason describing the defect so the existing "repair the
@@ -319,7 +382,13 @@ def validate_musa_bundle_semantics(bundle: KernelBundle) -> str | None:
         pending_global = False  # saw "__global__", waiting for its body "{"
         global_base = None      # brace depth where the current kernel body lives
         depth = 0               # running open-brace depth
-        for lineno, line in enumerate(source.splitlines(), start=1):
+        # Scan only real code: comments and string literals are blanked out
+        # (one space per line, newlines kept) so a builtin merely mentioned in
+        # a comment cannot be mistaken for host glue, while line numbers stay
+        # aligned with the original source.
+        for lineno, line in enumerate(
+            _strip_cpp_comments_and_strings(source).splitlines(), start=1
+        ):
             if global_base is None and not pending_global and "__global__" in line:
                 pending_global = True
             opens = line.count("{")
@@ -331,16 +400,15 @@ def validate_musa_bundle_semantics(bundle: KernelBundle) -> str | None:
             depth += opens - closes
             if global_base is not None and depth < global_base:
                 global_base = None  # the kernel body closed on this line
-            if global_base is None and any(
-                tok in line for tok in _MUSA_DEVICE_BUILTIN_TOKENS
-            ):
-                offending = next(tok for tok in _MUSA_DEVICE_BUILTIN_TOKENS if tok in line)
-                return (
-                    f"{filename}:{lineno}: MUSA/CUDA device builtin "
-                    f"({offending.rstrip('.')}) appears outside any __global__ "
-                    f"kernel body (e.g. in host launch_* glue); move the "
-                    f"computation into a __global__ kernel function"
-                )
+            if global_base is None:
+                match = _MUSA_DEVICE_BUILTIN_RE.search(line)
+                if match:
+                    return (
+                        f"{filename}:{lineno}: MUSA/CUDA device builtin "
+                        f"({match.group(1)}) appears outside any __global__ "
+                        f"kernel body (e.g. in host launch_* glue); move the "
+                        f"computation into a __global__ kernel function"
+                    )
 
     # 5. Dispatch dtype set must equal the instantiated dtype set.
     # Observed on conv_transpose1d: binding.cpp used

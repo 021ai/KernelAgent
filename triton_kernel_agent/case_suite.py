@@ -503,6 +503,12 @@ def tensors(value):
     return []
 
 
+def storage_ids(value):
+    """Storage identities reachable from ``value``; empty tensors alias nothing."""
+    return {tensor.untyped_storage().data_ptr() for tensor in tensors(value)
+            if tensor.untyped_storage().data_ptr()}
+
+
 def named_tensors(value, name):
     import torch
     if isinstance(value, torch.Tensor):
@@ -630,6 +636,15 @@ def verify_cases(problem, kernel, device, direction="forward"):
                 continue
             result["reference_all_zero"] = reference_all_zero
             actual = bind_kernel_call(kernel, candidate_model, candidate_inputs)()
+            # A no-op returning its input passes the value check while skipping the
+            # measured work. The reference decides: fresh allocation there forbids
+            # aliasing here. Compare candidate_inputs -- move() allocates fresh.
+            if not (storage_ids(expected) & storage_ids(inputs)):
+                if storage_ids(actual) & storage_ids(candidate_inputs):
+                    raise AssertionError(
+                        "candidate output aliases an input while the reference "
+                        "allocates a fresh tensor; returning the input skips the "
+                        "work the case measures")
             # A collapsed (all-zero) candidate must never be excused by a loose
             # tolerance: atol=1e-2 would otherwise accept a kernel that returns
             # zeros for every element.
